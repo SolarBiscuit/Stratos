@@ -4,6 +4,7 @@ import com.solarbiscuit.atmosphera.lib.world.Weather;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.TagKey;
@@ -17,16 +18,33 @@ import net.minecraft.world.level.biome.Biome;
 public final class Sandstorm {
     private static final TagKey<Biome> IS_DESERT = TagKey.create(Registries.BIOME, new ResourceLocation("forge", "is_desert"));
     private static final TagKey<Biome> IS_SANDY = TagKey.create(Registries.BIOME, new ResourceLocation("forge", "is_sandy"));
+    /**
+     * 0.5.1 (SR-3): biomes that never get sandstorms, checked first (data pack tag; ships with Biomes O' Plenty's
+     * Scrubland, a dry, hot grassland the hot-and-dry rule caught).
+     */
+    private static final TagKey<Biome> NO_SANDSTORM = TagKey.create(Registries.BIOME, new ResourceLocation("stratos", "no_sandstorm"));
+    /**
+     * 0.5.1: the tag's default entry by name too: on a server without Stratos the server's tags replace the client's,
+     * so the tag is empty there.
+     */
+    private static final ResourceKey<Biome> SCRUBLAND = ResourceKey.create(Registries.BIOME,
+            new ResourceLocation("biomesoplenty", "scrubland"));
 
-    /** Sand colours, linear 0..1: desert sand and badlands' red sand. */
-    public static final float[] DESERT = {0.85f, 0.76f, 0.6f};
-    public static final float[] BADLANDS = {0.84f, 0.65f, 0.49f};
+    /** Sand colours, linear 0..1: desert sand and badlands' red sand. 0.5.4: private (they were public arrays). */
+    private static final float[] DESERT = {0.85f, 0.76f, 0.6f};
+    private static final float[] BADLANDS = {0.84f, 0.65f, 0.49f};
 
     private Sandstorm() {
     }
 
-    /** Whether rain spells over this biome are sandstorms: deserts, sandy and badlands biomes, or any hot dry one. */
+    /**
+     * Whether rain spells over this biome are sandstorms: deserts, sandy and badlands biomes, or any hot dry one; never
+     * a biome in {@code stratos:no_sandstorm} (0.5.1).
+     */
     public static boolean sandy(Holder<Biome> biome, BlockPos pos) {
+        if (biome.is(NO_SANDSTORM) || biome.is(SCRUBLAND)) {
+            return false;
+        }
         if (biome.is(IS_DESERT) || biome.is(IS_SANDY) || biome.is(BiomeTags.IS_BADLANDS)) {
             return true;
         }
@@ -34,9 +52,9 @@ public final class Sandstorm {
         return value.getPrecipitationAt(pos) == Biome.Precipitation.NONE && value.getBaseTemperature() > 1.0f;
     }
 
-    /** The sand colour for a biome (badlands red sand, else desert sand). */
-    public static float[] colour(Holder<Biome> biome) {
-        return biome.is(BiomeTags.IS_BADLANDS) ? BADLANDS : DESERT;
+    /** Copies the sand colour for a biome (badlands red sand, else desert sand) into {@code out}, 3 floats. */
+    public static void colour(Holder<Biome> biome, float[] out) {
+        System.arraycopy(biome.is(BiomeTags.IS_BADLANDS) ? BADLANDS : DESERT, 0, out, 0, 3);
     }
 
     /** How strong a sandstorm the weather kind makes, 0..1 (drizzle a dust haze, a storm the strongest). */

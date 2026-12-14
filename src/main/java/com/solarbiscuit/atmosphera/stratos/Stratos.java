@@ -20,6 +20,9 @@ import org.slf4j.LoggerFactory;
  *   Atmosphera's clouds, Gale's wind, Torrente's rain rings and Stratos's rain all follow the same weather. The singleplayer
  *   world's integrated server runs the same code.</li>
  *   <li><b>Client</b> (0.2.0 "Fall"): a GPU rain renderer in place of vanilla's rain streaks.</li>
+ *   <li><b>Server</b> (0.5.0 "Synoptic"): the synoptic cloud field ({@code field/SynopticField}): clouds that grow,
+ *   drift and dissolve over the real terrain, simulated round the players and sent to clients through AtmospheraLib's
+ *   {@code CloudField}, so everyone sees the same sky; saved with the world.</li>
  * </ul>
  * Optional on both sides. Gameplay stays vanilla: crops, fire, mob spawning and "is it raining" follow vanilla's
  * weather; Stratos's kinds are what you see and feel (clouds, wind, rain).
@@ -35,6 +38,7 @@ public final class Stratos {
         StratosServerConfig.register();
         WeatherModel.register();
         com.solarbiscuit.atmosphera.stratos.server.SandstormEffects.register();
+        com.solarbiscuit.atmosphera.stratos.field.SynopticField.register();
         MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> StratosCommand.register(e.getDispatcher()));
         if (FMLEnvironment.dist == Dist.CLIENT) {
             com.solarbiscuit.atmosphera.stratos.client.StratosClient.init();

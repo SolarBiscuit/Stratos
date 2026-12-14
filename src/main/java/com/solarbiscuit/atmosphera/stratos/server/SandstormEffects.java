@@ -54,7 +54,15 @@ public final class SandstormEffects {
     private static final Set<UUID> SEEN = new HashSet<>();
     private static final Map<ServerLevel, Set<LivingEntity>> AFFECTED = new WeakHashMap<>();
     private static final WindVector WIND = new WindVector();
+    /** 0.5.2 (PF-STR-4): the storm players' 64-block boxes this pass; merged into one query per group of players. */
+    private static final java.util.List<net.minecraft.world.phys.AABB> BOXES = new java.util.ArrayList<>();
+    private static int[] group = new int[8];
     private static final Map<ServerLevel, Boolean> LOGGED = new WeakHashMap<>();
+    /**
+     * 0.5.5: levels whose last check could have set a modifier. A level with no storm and none set is not walked (its
+     * players were checked every 10 ticks in any weather); after a storm, one more check takes everything off.
+     */
+    private static final Set<ResourceKey<Level>> ACTIVE = new HashSet<>();
 
     private SandstormEffects() {
     }
@@ -66,8 +74,20 @@ public final class SandstormEffects {
                 tick(level);
             }
         });
-        // 0.4.2: nothing carries over to the next world started in the same game (singleplayer).
-        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppedEvent e) -> LAST.clear());
+        // 0.5.5: a player who leaves a storm through a portal loses its slowdown (the new level may never check them).
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer player) {
+                apply(player, Attributes.MOVEMENT_SPEED, SLOW, 0.0);
+            }
+        });
+        // 0.4.2: nothing carries over to the next world started in the same game (singleplayer). 0.5.5: nor the
+        // affected mobs, the log state or the active levels.
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppedEvent e) -> {
+            LAST.clear();
+            AFFECTED.clear();
+            LOGGED.clear();
+            ACTIVE.clear();
+        });
     }
 
     private static void tick(ServerLevel level) {
@@ -78,6 +98,15 @@ public final class SandstormEffects {
             strength = (state != null ? Sandstorm.strength(state.type()) : 0.75f) * Math.min(1f, level.getRainLevel(1f));
         }
         Map<UUID, Vec3> lastPositions = LAST.computeIfAbsent(level.dimension(), k -> new HashMap<>());
+        if (strength <= 0.01f) {
+            if (!ACTIVE.remove(level.dimension())) {
+                return;
+            }
+            // the clean-up check: no player is in a storm, so every modifier comes off below
+        } else if (ACTIVE.add(level.dimension())) {
+            // positions from before the storm would make a first step of any length
+            lastPositions.clear();
+        }
         Set<LivingEntity> keep = KEEP;
         Set<UUID> seen = SEEN;
         keep.clear();
@@ -105,15 +134,11 @@ public final class SandstormEffects {
                         slow = Math.round(slow / SLOW_STEP) * SLOW_STEP;
                     }
                 }
-                for (Monster monster : level.getEntitiesOfClass(Monster.class, player.getBoundingBox().inflate(64.0))) {
-                    // 0.4.2: a mob near two players is set once.
-                    if (keep.add(monster)) {
-                        apply(monster, Attributes.FOLLOW_RANGE, SENSE, -0.4 * strength);
-                    }
-                }
+                BOXES.add(player.getBoundingBox().inflate(64.0));
             }
             apply(player, Attributes.MOVEMENT_SPEED, SLOW, slow);
         }
+        senseMonsters(level, strength, keep);
         lastPositions.keySet().retainAll(seen);
         seen.clear();
         Set<LivingEntity> previous = AFFECTED.computeIfAbsent(level, l -> Collections.newSetFromMap(new WeakHashMap<>()));
@@ -130,6 +155,57 @@ public final class SandstormEffects {
             Stratos.LOGGER.info("[sandstorm] {}: effects {} (strength {})", level.dimension().location(), any ? "on" : "off",
                     String.format(java.util.Locale.ROOT, "%.2f", strength));
         }
+    }
+
+    /**
+     * Monsters within 64 blocks of a storm player lose sense range. 0.5.2 (PF-STR-4): players whose boxes overlap share
+     * one entity query over the union of their boxes (was one query a player, so a group of players searched the same
+     * sections again and again); a monster counts only if it is inside one of the players' own boxes, as before.
+     */
+    private static void senseMonsters(ServerLevel level, float strength, Set<LivingEntity> keep) {
+        int n = BOXES.size();
+        if (n == 0) {
+            return;
+        }
+        if (group.length < n) {
+            group = new int[n];
+        }
+        java.util.Arrays.fill(group, 0, n, -1);
+        for (int i = 0; i < n; i++) {
+            if (group[i] >= 0) {
+                continue;
+            }
+            group[i] = i;
+            net.minecraft.world.phys.AABB union = BOXES.get(i);
+            boolean grew = true;
+            while (grew) {
+                grew = false;
+                for (int j = i + 1; j < n; j++) {
+                    if (group[j] < 0 && union.intersects(BOXES.get(j))) {
+                        group[j] = i;
+                        union = union.minmax(BOXES.get(j));
+                        grew = true;
+                    }
+                }
+            }
+            for (Monster monster : level.getEntitiesOfClass(Monster.class, union)) {
+                if (!keep.contains(monster) && insideGroup(monster.getBoundingBox(), i, n)) {
+                    // 0.4.2: a mob near two players is set once.
+                    keep.add(monster);
+                    apply(monster, Attributes.FOLLOW_RANGE, SENSE, -0.4 * strength);
+                }
+            }
+        }
+        BOXES.clear();
+    }
+
+    private static boolean insideGroup(net.minecraft.world.phys.AABB box, int g, int n) {
+        for (int j = g; j < n; j++) {
+            if (group[j] == g && BOXES.get(j).intersects(box)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Sets (or removes, for 0) this mod's transient modifier on an attribute, touching it only when it changes. */

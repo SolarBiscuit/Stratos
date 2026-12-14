@@ -18,6 +18,10 @@ public final class StratosServerConfig {
     public static ForgeConfigSpec.DoubleValue heavyRain;
     public static ForgeConfigSpec.DoubleValue contrast;
     public static ForgeConfigSpec.BooleanValue sandstormEffects;
+    public static ForgeConfigSpec.BooleanValue fieldEnabled;
+    public static ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> fieldDimensions;
+    public static ForgeConfigSpec.IntValue tileBudget;
+    public static ForgeConfigSpec.IntValue maxTiles;
     private static ForgeConfigSpec spec;
     /** 0.4.4: kept from Forge's load event, so {@code /stratos reload} can re-read the file itself. */
     private static volatile ModConfig config;
@@ -40,6 +44,21 @@ public final class StratosServerConfig {
         sandstormEffects = b.comment("0.4.0: in a sandstorm (a rain spell over a dry sandy biome), walking into the wind is "
                 + "up to 12% slower and hostile mobs within 64 blocks of the player lose up to 40% of their follow range. "
                 + "Off: sandstorms are only seen.").define("sandstorm_effects", true);
+        b.pop();
+        b.comment("0.5.0: the synoptic cloud field. The server grows, moves and dissolves clouds over the land round "
+                + "each player and sends them to clients with Atmosphera 0.16.0 or newer, so every player sees the same sky. "
+                + "Saved per dimension in data/stratos_field.dat.").push("field");
+        fieldEnabled = b.comment("Run the cloud field. Off: clients draw their own clouds as before.")
+                .define("enabled", true);
+        fieldDimensions = b.comment("Dimensions with a cloud field (they need a sky). Read when a dimension loads.")
+                .defineListAllowEmpty(java.util.List.of("dimensions"), () -> java.util.List.of("minecraft:overworld"),
+                        o -> o instanceof String s && net.minecraft.resources.ResourceLocation.isValidResourceLocation(s));
+        tileBudget = b.comment("Tiles (2 km across) stepped every second, nearest to a player first. Beyond this, and "
+                + "always for the margin tiles outside every player's view, tiles step every second second. About 9-16 "
+                + "view tiles and 16-20 margin tiles per player, fewer where players are close together.")
+                .defineInRange("tile_budget", 512, 16, 4096);
+        maxTiles = b.comment("At most this many tiles are kept (the farthest are dropped and later re-grown); also the "
+                + "most saved. 1024 tiles is about 1 MB on disk.").defineInRange("max_tiles", 1024, 16, 8192);
         b.pop();
         spec = b.build();
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, spec,

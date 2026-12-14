@@ -13,6 +13,7 @@ public final class StratosClient {
     public static AtmosConfig.FeatureSwitch rain;
     public static AtmosOption<Double> density;
     public static AtmosOption<Double> opacity;
+    public static AtmosOption<Boolean> fieldLocal;
 
     private StratosClient() {
     }
@@ -26,7 +27,15 @@ public final class StratosClient {
         density = config.percent("density", 1.0, 0.25, 2.0, ChangeTier.LIVE, "Rain density",
                 "How many streaks fall at a given intensity (100% for the look; lower costs less).");
         opacity = config.percent("opacity", 1.0, 0.25, 2.0, ChangeTier.LIVE, "Rain opacity", "How visible each streak is.");
+        // 0.5.0: the P1 test path of the synoptic field (developers; file only).
+        config.section("field", "Cloud field", "The synoptic cloud field (developers).");
+        config.fileOnly(true);
+        fieldLocal = config.toggle("local", false, ChangeTier.LIVE, "Local cloud field",
+                "For testing: this client runs the cloud field itself round the camera (synthetic terrain) and draws it "
+                        + "in place of the server's. Needs Atmosphera 0.16.0. Leave off.");
+        config.fileOnly(false);
         config.register();
+        com.solarbiscuit.atmosphera.stratos.field.LocalField.register(fieldLocal);
         // 0.3.1: the weather model's server settings, shown to the host of a singleplayer or LAN world.
         AtmosConfig server = AtmosConfig.serverView(Stratos.MOD_ID, "Stratos");
         server.wrapToggle(com.solarbiscuit.atmosphera.stratos.server.StratosServerConfig.model, "weather.model",
