@@ -2,11 +2,11 @@
 
 Named Vapora until 2026-11-12 (0.2.2 and older); the earlier Stratos (0.10.0 and older) is the sky mod, now Atmosphera.
 
-Weather for the Atmosphera suite (Forge 1.20.1). Version 0.5.0.
+Weather for the Atmosphera suite (Forge 1.20.1). Version 0.6.0.
 
 - **Kinds of rain:** drizzle, light rain, rain, heavy rain and storms, decided on the server for each spell, with a
   forecast. In singleplayer the world's own server decides.
-- **One weather for the family:** Atmosphera's clouds, Gale's wind, Torrente's rain rings and Stratos's rain follow the
+- **One weather for the family:** Atmosphera's sky and fog, Gale's wind, Torrente's rain rings and Stratos's rain follow the
   same state, through AtmospheraLib's Weather service.
 - **Each kind looks its own:** drizzle is short, thin and faint; heavy rain and storms have more, longer, darker
   streaks. Timing stays vanilla's.
@@ -15,10 +15,10 @@ Weather for the Atmosphera suite (Forge 1.20.1). Version 0.5.0.
   Atmosphera 0.12.0 the fog closes in tan.
 - **Rain on the GPU:** fine streaks drawn in one call, as heavy as the weather is, slanted by the wind, stopped by
   roofs. Snow stays vanilla's.
-- **A cloud field (0.5.0):** the server simulates a coarse cloud map that the wind moves (see "Cloud field" below).
+
 - **Gameplay is vanilla's:** crops, fire and mob spawning follow vanilla's rain. The one exception is the optional sandstorm effects (below).
 
-Needs AtmospheraLib 0.11.9 or newer (current builds: Stratos 0.5.0, AtmospheraLib 0.11.9). Optional on both sides: a client without Stratos joins a server with it, and the
+Needs AtmospheraLib 0.17.0 or newer (current builds: Stratos 0.6.0, AtmospheraLib 0.17.0). Optional on both sides: a client without Stratos joins a server with it, and the
 reverse. On a server without Stratos, clients use vanilla's rain levels (no forecast).
 
 ## Settings
@@ -26,8 +26,10 @@ reverse. On a server without Stratos, clients use vanilla's rain levels (no fore
 - `config/Atmosphera/stratos-server.toml`: the weather model, the share of each kind of rain, how patchy rain is, and `weather.sandstorm_effects` (on by default): in a sandstorm, walking into the wind is up to 12% slower and hostile mobs within 64 blocks lose up to 40% of their follow range. Set it to false for visual-only sandstorms.
 - `/stratos status | set <kind> [intensity] | auto | reload` (operators).
 
-## Cloud field
-- **What it does:** the server keeps one coarse 2D cloud field per dimension. The wind, the weather, the terrain and
+## Cloud field (0.5.0 to 0.5.6, removed in 0.6.0)
+Archived with Atmosphera's clouds, its only reader: `LegacyCode/Stratos/0.5.6-synoptic-field/` in the Atmosphera
+repository. A world's `data/stratos_field.dat` is no longer read. What it was:
+- **What it did:** the server kept one coarse 2D cloud field per dimension. The wind, the weather, the terrain and
   the biomes shape it, and it is synced to players, so everyone sees the same clouds in the same place.
 - **What clients need:** Atmosphera 0.16.0 to draw it. Until then the field runs and syncs, and the clouds look as
   before. A client without Atmosphera, or a server without Stratos, keeps the old per-client clouds.

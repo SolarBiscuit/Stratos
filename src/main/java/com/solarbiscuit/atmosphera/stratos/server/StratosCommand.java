@@ -59,43 +59,7 @@ public final class StratosCommand {
                         com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "seconds"), false))
                 .then(Commands.literal("storm").executes(ctx -> forecast(ctx.getSource(),
                         com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "seconds"), true)))));
-        // 0.5.0: the synoptic cloud field. "bench" loads the server (fake far-apart players for 60 s): owners only.
-        root.then(Commands.literal("field")
-                .then(Commands.literal("info").executes(ctx -> fieldInfo(ctx.getSource())))
-                .then(Commands.literal("bench").requires(s -> s.hasPermission(4))
-                        .then(Commands.argument("players", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
-                                .executes(ctx -> fieldBench(ctx.getSource(),
-                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "players"))))));
         dispatcher.register(root);
-    }
-
-    private static int fieldInfo(CommandSourceStack source) {
-        com.solarbiscuit.atmosphera.stratos.field.SynopticField field =
-                com.solarbiscuit.atmosphera.stratos.field.SynopticField.of(source.getLevel());
-        if (field == null) {
-            source.sendSuccess(() -> Component.literal("Stratos: no cloud field in this dimension (off, no sky, or not "
-                    + "in field.dimensions)."), false);
-            return 0;
-        }
-        for (String line : field.info()) {
-            // also in the server log, for operators reading it later (and tests, whose commands run silent)
-            com.solarbiscuit.atmosphera.stratos.Stratos.LOGGER.info(line);
-            source.sendSuccess(() -> Component.literal(line), false);
-        }
-        return 1;
-    }
-
-    private static int fieldBench(CommandSourceStack source, int players) {
-        com.solarbiscuit.atmosphera.stratos.field.SynopticField field =
-                com.solarbiscuit.atmosphera.stratos.field.SynopticField.of(source.getLevel());
-        if (field == null) {
-            source.sendFailure(Component.literal("Stratos: no cloud field in this dimension."));
-            return 0;
-        }
-        field.bench(source, players);
-        source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
-                "Stratos: field bench with %d fake players for 60 s (the report follows).", players)), true);
-        return 1;
     }
 
     private static int forecast(CommandSourceStack source, int seconds, boolean storm) {
