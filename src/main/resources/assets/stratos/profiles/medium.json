@@ -1,3 +1,5 @@
 {
-  "rain.density": 1.0
+  "rain.density": 1.0,
+  "sand.density": 1.0,
+  "sand.layers": "GRIT"
 }

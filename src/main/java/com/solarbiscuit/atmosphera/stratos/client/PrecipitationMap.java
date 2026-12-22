@@ -1,0 +1,267 @@
+package com.solarbiscuit.atmosphera.stratos.client;
+
+import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
+import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
+import com.solarbiscuit.atmosphera.lib.gpu.NativeMemory;
+import com.solarbiscuit.atmosphera.lib.gpu.Uploads;
+import com.solarbiscuit.atmosphera.lib.world.SandRule;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.level.ChunkEvent;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL12C;
+import org.lwjgl.opengl.GL13C;
+import org.lwjgl.opengl.GL30C;
+
+import java.nio.ByteBuffer;
+
+/**
+ * What falls in each column around the camera (0.7.0, D0): nothing, rain, snow, sand, red sand or dust, 256 blocks across in
+ * texels of 4 blocks, as a 64x64 R8 texture for the rain and sand shaders and as a copy for the CPU. Before, one biome (the
+ * camera's) decided for everything in view, so rain and sand stopped at once at a desert's edge.
+ * <ul>
+ *   <li><b>Reading a texel</b> follows vanilla's rule for its weather columns: the biome, and the precipitation at the lower
+ *   end of the drawn column. {@link SandRule} says what blows where nothing falls. Columns of chunks that are not loaded
+ *   are unknown, and are read when their chunk arrives.</li>
+ *   <li><b>Work:</b> the first frame reads the 512 texels nearest to the camera, the next ones the rest. After that a step over
+ *   a texel edge costs 64 readings, and about 600 a second go round what is known (the height of the camera decides
+ *   between rain and snow), half of them within 20 blocks. Runs only while it rains or sand still settles.</li>
+ *   <li><b>Vanilla's weather loop</b> is skipped by asking this copy ({@link #snowWithin}, {@link #rainWithin}); it replaced
+ *   0.5.4's row by row sweep.</li>
+ * </ul>
+ * Render thread only.
+ */
+public final class PrecipitationMap {
+    /** Readings a frame while most of the map is empty, and once it is filled. */
+    private static final int FILL = 512;
+    private static final int STEP = 64;
+    /** Readings a second that go round texels already known. */
+    private static final double REFRESH_PER_SECOND = 600.0;
+    /** The refreshed square around the camera: 5 texels each way, 20 blocks. */
+    private static final int NEAR = 5;
+    private static final int NEAR_SIDE = 2 * NEAR + 1;
+    private static final int BYTES = PrecipitationGrid.N * PrecipitationGrid.N;
+    /** After this many frames without an update everything is read again (chunks and heights changed meanwhile). */
+    private static final int STALE_FRAMES = 40;
+
+    private static final PrecipitationGrid GRID = new PrecipitationGrid();
+    private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+    private static int texture;
+    private static ByteBuffer staging;
+    private static long updated = Long.MIN_VALUE / 2;
+    private static double refreshDue;
+    private static int nearCursor;
+    private static int farCursor;
+
+    private PrecipitationMap() {
+    }
+
+    static void register() {
+        MinecraftForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> {
+            if (texture != 0 && e.getLevel().isClientSide()) {
+                int tx = e.getChunk().getPos().getMinBlockX() / PrecipitationGrid.TEXEL;
+                int tz = e.getChunk().getPos().getMinBlockZ() / PrecipitationGrid.TEXEL;
+                for (int i = 0; i < 16; i++) {
+                    GRID.enqueue(tx + (i & 3), tz + (i >> 2));
+                }
+            }
+        });
+        AtmosClient.onLeaveLevel(PrecipitationMap::release);
+    }
+
+    /** Brings the map up to date for this frame; the second caller of a frame finds it done. */
+    static void update(ClientLevel level, Vec3 camera, double dt) {
+        long frame = AtmosClient.frame();
+        if (updated == frame || AtmosClient.leaving(level)) {
+            return;
+        }
+        if (texture == 0) {
+            create();
+        }
+        boolean stale = frame - updated > STALE_FRAMES;
+        updated = frame;
+        GRID.moveTo(PrecipitationGrid.texel(camera.x), PrecipitationGrid.texel(camera.z));
+        if (stale) {
+            GRID.enqueueAll();
+        }
+        int eye = Mth.floor(camera.y);
+        int radius = Minecraft.useFancyGraphics() ? 10 : 5;
+        int budget = GRID.waiting() > BYTES / 4 ? FILL : STEP;
+        for (int slot; budget > 0 && (slot = GRID.poll()) >= 0; budget--) {
+            GRID.set(slot, read(level, GRID.texelX(slot), GRID.texelZ(slot), eye, radius));
+        }
+        refreshDue = Math.min(refreshDue + dt * REFRESH_PER_SECOND, STEP);
+        for (; refreshDue >= 2.0; refreshDue -= 2.0) {
+            nearCursor = (nearCursor + 1) % (NEAR_SIDE * NEAR_SIDE);
+            int slot = PrecipitationGrid.slot(GRID.centerX() - NEAR + nearCursor % NEAR_SIDE,
+                    GRID.centerZ() - NEAR + nearCursor / NEAR_SIDE);
+            GRID.set(slot, read(level, GRID.texelX(slot), GRID.texelZ(slot), eye, radius));
+            farCursor = (farCursor + 1) % BYTES;
+            GRID.set(farCursor, read(level, GRID.texelX(farCursor), GRID.texelZ(farCursor), eye, radius));
+        }
+        upload();
+    }
+
+    private static byte read(ClientLevel level, int tx, int tz, int eye, int radius) {
+        int x = tx * PrecipitationGrid.TEXEL + PrecipitationGrid.TEXEL / 2;
+        int z = tz * PrecipitationGrid.TEXEL + PrecipitationGrid.TEXEL / 2;
+        // Not level.hasChunk: the client's always says yes, and a missing chunk answers as plains.
+        if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
+            return PrecipitationGrid.UNKNOWN;
+        }
+        int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
+        // From inside a cave the column above counts, not the cave's own biome.
+        Holder<Biome> biome = level.getBiome(POS.set(x, Math.max(eye, ground), z));
+        Biome.Precipitation falls = biome.value().getPrecipitationAt(POS.set(x, Math.max(eye - radius, ground), z));
+        return switch (falls) {
+            case RAIN -> PrecipitationGrid.RAIN;
+            case SNOW -> PrecipitationGrid.SNOW;
+            case NONE -> of(SandRule.kindOf(biome, falls));
+        };
+    }
+
+    static byte of(SandRule.Kind kind) {
+        return switch (kind) {
+            case NONE -> PrecipitationGrid.NONE;
+            case SAND -> PrecipitationGrid.SAND;
+            case RED_SAND -> PrecipitationGrid.RED_SAND;
+            case DUST -> PrecipitationGrid.DUST;
+        };
+    }
+
+    /** Whether the map was brought up to date this frame or the last. */
+    static boolean fresh() {
+        return AtmosClient.frame() - updated <= 1;
+    }
+
+    /** What blows at the camera. */
+    static SandRule.Kind stormAt(Vec3 camera) {
+        return switch (GRID.at(PrecipitationGrid.texel(camera.x), PrecipitationGrid.texel(camera.z))) {
+            case PrecipitationGrid.SAND -> SandRule.Kind.SAND;
+            case PrecipitationGrid.RED_SAND -> SandRule.Kind.RED_SAND;
+            case PrecipitationGrid.DUST -> SandRule.Kind.DUST;
+            default -> SandRule.Kind.NONE;
+        };
+    }
+
+    static boolean anyStorm() {
+        return GRID.anyStorm();
+    }
+
+    /** Whether vanilla could draw snow within {@code reach} blocks. Columns not read yet count as snow. */
+    static boolean snowWithin(Vec3 camera, double reach) {
+        return GRID.within(camera.x, camera.z, reach, PrecipitationGrid.SNOW, true);
+    }
+
+    static boolean rainWithin(Vec3 camera, double reach) {
+        return GRID.within(camera.x, camera.z, reach, PrecipitationGrid.RAIN, false);
+    }
+
+    static int texture() {
+        return texture;
+    }
+
+    /** {@code u_MapAt}: the window's center relative to the camera (blocks) in xy; z: 1 while there is a map. */
+    static float atX(Vec3 camera) {
+        return (float) ((double) GRID.centerX() * PrecipitationGrid.TEXEL - camera.x);
+    }
+
+    static float atZ(Vec3 camera) {
+        return (float) ((double) GRID.centerZ() * PrecipitationGrid.TEXEL - camera.z);
+    }
+
+    private static void create() {
+        texture = GpuResources.texture("Stratos precipitation map");
+        staging = NativeMemory.calloc(BYTES);
+        int unit = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
+        GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(0));
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
+        Uploads.begin(1);
+        try {
+            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_R8, PrecipitationGrid.N, PrecipitationGrid.N, 0,
+                    GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
+        } finally {
+            Uploads.end();
+        }
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL12C.GL_TEXTURE_MAX_LEVEL, 0);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
+        GL13C.glActiveTexture(unit);
+        GpuResources.textureBytes(texture, BYTES);
+        GRID.clear();
+    }
+
+    private static void upload() {
+        long rows = GRID.takeDirtyRows();
+        if (rows == 0L) {
+            return;
+        }
+        int n = PrecipitationGrid.N;
+        byte[] kinds = GRID.raw();
+        int unit = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
+        GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(0));
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
+        Uploads.begin(1);
+        try {
+            if (Long.bitCount(rows) > 8) {
+                staging.clear();
+                staging.put(kinds).flip();
+                GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, 0, n, n, GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
+            } else {
+                for (; rows != 0L; rows &= rows - 1L) {
+                    int row = Long.numberOfTrailingZeros(rows);
+                    staging.clear();
+                    staging.put(kinds, row * n, n).flip();
+                    GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, row, n, 1, GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
+                }
+            }
+        } finally {
+            Uploads.end();
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GL13C.glActiveTexture(unit);
+        }
+    }
+
+    /** Leaving a level, or Stratos switched off: the map goes; the next storm builds it again. */
+    static void release() {
+        if (texture != 0) {
+            GpuResources.deleteTexture(texture);
+            texture = 0;
+        }
+        if (staging != null) {
+            NativeMemory.free(staging);
+            staging = null;
+        }
+        GRID.clear();
+        updated = Long.MIN_VALUE / 2;
+        refreshDue = 0.0;
+    }
+
+    /** The lookup, for vertex shaders that include the lib's header. */
+    static final String GLSL = """
+            uniform sampler2D u_Map;
+            uniform vec4 u_MapAt;  // xy: the map's center relative to the camera (blocks), z: 1 = there is a map
+            #define FALLS_RAIN 2
+            #define FALLS_SAND 4
+            #define FALLS_RED_SAND 5
+            #define FALLS_DUST 6
+            // What falls in the column at a camera-relative place; 0 where it is not known (outside, not read yet).
+            int stratos_falls(vec2 rel) {
+                vec2 off = abs(rel - u_MapAt.xy);
+                if (u_MapAt.z < 0.5 || !(max(off.x, off.y) < 120.0)) {
+                    return 0;
+                }
+                ivec2 t = ivec2(floor((rel + atmos_CameraPos.xz) * 0.25)) & ivec2(63);
+                return int(texelFetch(u_Map, t, 0).r * 255.0 + 0.5);
+            }
+            """;
+}

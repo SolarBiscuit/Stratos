@@ -1,7 +1,9 @@
 package com.solarbiscuit.atmosphera.stratos.server;
 
+import com.solarbiscuit.atmosphera.lib.util.AtmosMath;
 import com.solarbiscuit.atmosphera.lib.wind.Wind;
 import com.solarbiscuit.atmosphera.lib.wind.WindVector;
+import com.solarbiscuit.atmosphera.lib.world.SandRule;
 import com.solarbiscuit.atmosphera.lib.world.Weather;
 import com.solarbiscuit.atmosphera.stratos.Sandstorm;
 import com.solarbiscuit.atmosphera.stratos.Stratos;
@@ -30,9 +32,10 @@ import java.util.WeakHashMap;
 
 /**
  * Sandstorm effects (0.4.0, server setting {@code weather.sandstorm_effects}, on by default): while a rain spell is a
- * sandstorm where a player stands (a dry sandy biome under open sky, {@link Sandstorm}), walking into the wind slows
+ * sandstorm where a player stands (dry sandy land under open sky, {@link SandRule}), walking into the wind slows
  * them a little (up to 12% at a full storm, a transient movement-speed modifier), and hostile mobs within 64 blocks of
- * them lose part of their follow range (up to 40%), so they find players later in the blowing sand. No damage, no
+ * them lose part of their follow range (up to 40%), so they find players later in the blowing sand. 0.7.0: dust storms do
+ * half of it, both grow with the wind, and the strength rises over about 5 s as the client's does. No damage, no
  * blindness; nothing is saved (transient modifiers), and everything comes off when the storm ends, the player leaves
  * it, or the setting is turned off. Checked every 10 ticks.
  * <p>
@@ -42,27 +45,38 @@ public final class SandstormEffects {
     private static final UUID SLOW = UUID.fromString("6f3c1d2e-8a4b-4c5d-9e7f-0a1b2c3d4e5f");
     private static final UUID SENSE = UUID.fromString("7a4d2e3f-9b5c-4d6e-8f70-1b2c3d4e5f60");
     private static final String NAME = "Stratos sandstorm";
-    /**
-     * Each player's position at the last check, per level (0.4.2). It was one map for all levels, and each level's
-     * tick pruned it to its own players: the Nether and End, which tick on the same game tick, erased the overworld's
-     * players, so there was never a last position and the slowdown never applied.
-     */
-    private static final Map<ResourceKey<Level>, Map<UUID, Vec3>> LAST = new HashMap<>();
-    /** The slowdown changes in steps of this much (0.4.2), so the modifier (and its packet) is not re-sent per check. */
-    private static final double SLOW_STEP = 0.02;
+    /** Seconds the strength takes to rise and to settle (the client's, {@code SandstormPass}), and between two checks. */
+    private static final float RISE = 5f;
+    private static final float SETTLE = 2f;
+    private static final float CHECK = 0.5f;
+
+    /** What is kept of a level between checks (0.7.0: in one place, and dropped when the level unloads, AP-S5). */
+    private static final class Storm {
+        /**
+         * Each player's position at the last check (0.4.2: per level; one map for all was pruned by the Nether's and the
+         * End's ticks to their own players, so the slowdown never applied).
+         */
+        final Map<UUID, Vec3> last = new HashMap<>();
+        final Set<LivingEntity> affected = Collections.newSetFromMap(new WeakHashMap<>());
+        /** 0.7.0 (D8): eased; it jumped to the kind's full strength when a spell began. */
+        float strength;
+        boolean logged;
+        /**
+         * 0.5.5: whether the last check could have set a modifier. A level with no storm and none set is not walked; after
+         * a storm, one more check takes everything off.
+         */
+        boolean active;
+    }
+
+    private static final Map<ResourceKey<Level>, Storm> STORMS = new HashMap<>();
     private static final Set<LivingEntity> KEEP = new HashSet<>();
     private static final Set<UUID> SEEN = new HashSet<>();
-    private static final Map<ServerLevel, Set<LivingEntity>> AFFECTED = new WeakHashMap<>();
     private static final WindVector WIND = new WindVector();
     /** 0.5.2 (PF-STR-4): the storm players' 64-block boxes this pass; merged into one query per group of players. */
     private static final java.util.List<net.minecraft.world.phys.AABB> BOXES = new java.util.ArrayList<>();
     private static int[] group = new int[8];
-    private static final Map<ServerLevel, Boolean> LOGGED = new WeakHashMap<>();
-    /**
-     * 0.5.5: levels whose last check could have set a modifier. A level with no storm and none set is not walked (its
-     * players were checked every 10 ticks in any weather); after a storm, one more check takes everything off.
-     */
-    private static final Set<ResourceKey<Level>> ACTIVE = new HashSet<>();
+    /** Each box's share of follow range lost, from its player's storm and wind. */
+    private static double[] loss = new double[8];
 
     private SandstormEffects() {
     }
@@ -80,47 +94,60 @@ public final class SandstormEffects {
                 apply(player, Attributes.MOVEMENT_SPEED, SLOW, 0.0);
             }
         });
-        // 0.4.2: nothing carries over to the next world started in the same game (singleplayer). 0.5.5: nor the
-        // affected mobs, the log state or the active levels.
-        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppedEvent e) -> {
-            LAST.clear();
-            AFFECTED.clear();
-            LOGGED.clear();
-            ACTIVE.clear();
+        // 0.4.2: nothing carries over to the next world started in the same game (singleplayer), 0.7.0: nor stays for a
+        // dimension that a mod unloads.
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppedEvent e) -> STORMS.clear());
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.level.LevelEvent.Unload e) -> {
+            if (e.getLevel() instanceof ServerLevel level) {
+                STORMS.remove(level.dimension());
+            }
         });
     }
 
     private static void tick(ServerLevel level) {
         boolean on = StratosServerConfig.loaded() && StratosServerConfig.sandstormEffects.get();
-        float strength = 0f;
+        Storm storm = STORMS.get(level.dimension());
+        float target = 0f;
         if (on && level.isRaining() && level.dimensionType().hasSkyLight()) {
             Weather.State state = Weather.published(level.dimension());
-            strength = (state != null ? Sandstorm.strength(state.type()) : 0.75f) * Math.min(1f, level.getRainLevel(1f));
+            target = (state != null ? Sandstorm.strength(state.type()) : 0.75f) * Math.min(1f, level.getRainLevel(1f));
         }
-        Map<UUID, Vec3> lastPositions = LAST.computeIfAbsent(level.dimension(), k -> new HashMap<>());
-        if (strength <= 0.01f) {
-            if (!ACTIVE.remove(level.dimension())) {
+        if (storm == null) {
+            if (target <= 0.01f) {
                 return;
             }
+            storm = new Storm();
+            STORMS.put(level.dimension(), storm);
+        }
+        storm.strength = on ? AtmosMath.approach(storm.strength, target, CHECK, target > storm.strength ? RISE : SETTLE) : 0f;
+        float strength = storm.strength;
+        if (strength <= 0.01f) {
+            if (!storm.active) {
+                return;
+            }
+            storm.active = false;
             // the clean-up check: no player is in a storm, so every modifier comes off below
-        } else if (ACTIVE.add(level.dimension())) {
+        } else if (!storm.active) {
+            storm.active = true;
             // positions from before the storm would make a first step of any length
-            lastPositions.clear();
+            storm.last.clear();
         }
         Set<LivingEntity> keep = KEEP;
         Set<UUID> seen = SEEN;
         keep.clear();
         seen.clear();
+        // 0.7.0 (AP-S5): also after a check that an exception ended half way.
+        BOXES.clear();
         boolean any = false;
         for (ServerPlayer player : level.players()) {
             seen.add(player.getUUID());
             BlockPos pos = player.blockPosition();
-            boolean storm = strength > 0.01f && !player.isSpectator() && level.canSeeSky(pos.above())
-                    && Sandstorm.sandy(level.getBiome(pos), pos);
+            float effect = strength > 0.01f && !player.isSpectator() && level.canSeeSky(pos.above())
+                    ? strength * Sandstorm.effect(SandRule.sandAt(level, pos)) : 0f;
             Vec3 now = player.position();
-            Vec3 last = lastPositions.put(player.getUUID(), now);
+            Vec3 last = storm.last.put(player.getUUID(), now);
             double slow = 0.0;
-            if (storm) {
+            if (effect > 0f) {
                 any = true;
                 Wind.sample(level, now.x, now.y, now.z, 1f, WIND);
                 if (last != null) {
@@ -130,18 +157,21 @@ public final class SandstormEffects {
                     if (len > 0.05) {
                         // Into the wind: the walk's direction against the direction the wind blows towards.
                         double into = -(dx * WIND.dirX + dz * WIND.dirZ) / len;
-                        slow = -0.12 * strength * Math.max(0.0, Math.min(1.0, into)) * (0.6 + 0.4 * WIND.strength);
-                        slow = Math.round(slow / SLOW_STEP) * SLOW_STEP;
+                        slow = Sandstorm.slowdown(effect, into, WIND.strength);
                     }
                 }
+                if (loss.length == BOXES.size()) {
+                    loss = java.util.Arrays.copyOf(loss, loss.length * 2);
+                }
+                loss[BOXES.size()] = Sandstorm.senseLoss(effect, WIND.strength);
                 BOXES.add(player.getBoundingBox().inflate(64.0));
             }
             apply(player, Attributes.MOVEMENT_SPEED, SLOW, slow);
         }
-        senseMonsters(level, strength, keep);
-        lastPositions.keySet().retainAll(seen);
+        senseMonsters(level, keep);
+        storm.last.keySet().retainAll(seen);
         seen.clear();
-        Set<LivingEntity> previous = AFFECTED.computeIfAbsent(level, l -> Collections.newSetFromMap(new WeakHashMap<>()));
+        Set<LivingEntity> previous = storm.affected;
         for (LivingEntity entity : previous) {
             if (!keep.contains(entity)) {
                 apply(entity, Attributes.FOLLOW_RANGE, SENSE, 0.0);
@@ -150,8 +180,8 @@ public final class SandstormEffects {
         previous.clear();
         previous.addAll(keep);
         keep.clear();
-        if (any != LOGGED.getOrDefault(level, false)) {
-            LOGGED.put(level, any);
+        if (any != storm.logged) {
+            storm.logged = any;
             Stratos.LOGGER.info("[sandstorm] {}: effects {} (strength {})", level.dimension().location(), any ? "on" : "off",
                     String.format(java.util.Locale.ROOT, "%.2f", strength));
         }
@@ -161,8 +191,9 @@ public final class SandstormEffects {
      * Monsters within 64 blocks of a storm player lose sense range. 0.5.2 (PF-STR-4): players whose boxes overlap share
      * one entity query over the union of their boxes (was one query a player, so a group of players searched the same
      * sections again and again); a monster counts only if it is inside one of the players' own boxes, as before.
+     * 0.7.0: near several players it takes the strongest storm among them.
      */
-    private static void senseMonsters(ServerLevel level, float strength, Set<LivingEntity> keep) {
+    private static void senseMonsters(ServerLevel level, Set<LivingEntity> keep) {
         int n = BOXES.size();
         if (n == 0) {
             return;
@@ -189,23 +220,25 @@ public final class SandstormEffects {
                 }
             }
             for (Monster monster : level.getEntitiesOfClass(Monster.class, union)) {
-                if (!keep.contains(monster) && insideGroup(monster.getBoundingBox(), i, n)) {
-                    // 0.4.2: a mob near two players is set once.
-                    keep.add(monster);
-                    apply(monster, Attributes.FOLLOW_RANGE, SENSE, -0.4 * strength);
+                double most = strongest(monster.getBoundingBox(), i, n);
+                // 0.4.2: a mob near two players is set once.
+                if (most < 0.0 && keep.add(monster)) {
+                    apply(monster, Attributes.FOLLOW_RANGE, SENSE, most);
                 }
             }
         }
         BOXES.clear();
     }
 
-    private static boolean insideGroup(net.minecraft.world.phys.AABB box, int g, int n) {
+    /** The greatest loss among a group's players whose box holds this one, 0 when none does. */
+    private static double strongest(net.minecraft.world.phys.AABB box, int g, int n) {
+        double most = 0.0;
         for (int j = g; j < n; j++) {
-            if (group[j] == g && BOXES.get(j).intersects(box)) {
-                return true;
+            if (group[j] == g && loss[j] < most && BOXES.get(j).intersects(box)) {
+                most = loss[j];
             }
         }
-        return false;
+        return most;
     }
 
     /** Sets (or removes, for 0) this mod's transient modifier on an attribute, touching it only when it changes. */

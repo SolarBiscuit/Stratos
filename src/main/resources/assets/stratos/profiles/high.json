@@ -1,3 +1,5 @@
 {
-  "rain.density": 1.25
+  "rain.density": 1.25,
+  "sand.density": 1.25,
+  "sand.layers": "WALLS"
 }

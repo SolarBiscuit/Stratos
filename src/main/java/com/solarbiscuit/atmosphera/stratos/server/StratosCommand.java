@@ -117,11 +117,13 @@ public final class StratosCommand {
         String text = String.format(Locale.ROOT, "Stratos: %s, intensity %.2f, wind x%.2f; %s",
                 state.type().name().toLowerCase(Locale.ROOT), state.intensity(), state.windFactor(), next);
         source.sendSuccess(() -> Component.literal(text), false);
-        // 0.4.0: whether the spell is a sandstorm where the command's source stands.
+        // 0.4.0: whether the spell is a sandstorm where the command's source stands. 0.7.0: or a dust storm.
         net.minecraft.core.BlockPos pos = net.minecraft.core.BlockPos.containing(source.getPosition());
-        if (state.type() != Weather.Type.CLEAR
-                && com.solarbiscuit.atmosphera.stratos.Sandstorm.sandy(level.getBiome(pos), pos)) {
-            String sand = String.format(Locale.ROOT, "Stratos: a sandstorm here (strength %.2f)",
+        com.solarbiscuit.atmosphera.lib.world.SandRule.Kind kind =
+                com.solarbiscuit.atmosphera.lib.world.SandRule.sandAt(level, pos);
+        if (state.type() != Weather.Type.CLEAR && kind != com.solarbiscuit.atmosphera.lib.world.SandRule.Kind.NONE) {
+            String sand = String.format(Locale.ROOT, "Stratos: a %s here (strength %.2f)",
+                    kind.isSand() ? "sandstorm" : "dust storm",
                     com.solarbiscuit.atmosphera.stratos.Sandstorm.strength(state.type()));
             source.sendSuccess(() -> Component.literal(sand), false);
         }

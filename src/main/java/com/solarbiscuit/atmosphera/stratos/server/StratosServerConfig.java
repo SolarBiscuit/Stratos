@@ -39,7 +39,7 @@ public final class StratosServerConfig {
                 + "(about a kilometre across, drifting with the spell).").defineInRange("regional_contrast", 0.35, 0.0, 1.0);
         sandstormEffects = b.comment("0.4.0: in a sandstorm (a rain spell over a dry sandy biome), walking into the wind is "
                 + "up to 12% slower and hostile mobs within 64 blocks of the player lose up to 40% of their follow range. "
-                + "Off: sandstorms are only seen.").define("sandstorm_effects", true);
+                + "Dust storms (savannas) do half of it. Off: sandstorms are only seen.").define("sandstorm_effects", true);
         b.pop();
         spec = b.build();
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, spec,

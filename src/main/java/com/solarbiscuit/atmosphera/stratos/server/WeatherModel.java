@@ -233,18 +233,26 @@ public final class WeatherModel {
         return 0.9f + 0.1f * unit(mix(seed ^ key * 0x9E3779B97F4A7C15L ^ 0x57L));
     }
 
-    /** A rain kind from a uniform number, by the configured shares. */
     private static Weather.Type kind(float u) {
-        float drizzle = StratosServerConfig.drizzle.get().floatValue();
-        float light = StratosServerConfig.lightRain.get().floatValue();
-        float heavy = StratosServerConfig.heavyRain.get().floatValue();
-        if (u < drizzle) {
+        return kind(u, StratosServerConfig.drizzle.get().floatValue(), StratosServerConfig.lightRain.get().floatValue(),
+                StratosServerConfig.heavyRain.get().floatValue());
+    }
+
+    /**
+     * A rain kind from a uniform number (0 to 1) and the shares of three kinds; ordinary rain takes what is left. 0.7.0
+     * (AP-S8): shares that add up to more than 1 are scaled down together. Heavy rain was asked for last, so with 60%
+     * drizzle and 60% light rain it never came.
+     */
+    static Weather.Type kind(float u, float drizzle, float light, float heavy) {
+        float sum = drizzle + light + heavy;
+        float k = sum > 1f ? 1f / sum : 1f;
+        if (u < drizzle * k) {
             return Weather.Type.DRIZZLE;
         }
-        if (u < drizzle + light) {
+        if (u < (drizzle + light) * k) {
             return Weather.Type.LIGHT_RAIN;
         }
-        if (u > 1f - heavy) {
+        if (u >= 1f - heavy * k) {
             return Weather.Type.HEAVY_RAIN;
         }
         return Weather.Type.RAIN;
