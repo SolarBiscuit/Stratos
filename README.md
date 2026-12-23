@@ -6,7 +6,7 @@
 
 Named Vapora until 2026-11-12 (0.2.2 and older); the earlier Stratos (0.10.0 and older) is the sky mod, now Atmosphera.
 
-Weather for the Atmosphera suite (Forge 1.20.1). Version 0.7.2.
+Weather for the Atmosphera suite (Forge 1.20.1). Version 0.7.4.
 
 - **Kinds of rain:** drizzle, light rain, rain, heavy rain and storms, decided on the server for each spell, with a
   forecast. In singleplayer the world's own server decides.
@@ -22,7 +22,7 @@ Weather for the Atmosphera suite (Forge 1.20.1). Version 0.7.2.
 
 - **Gameplay is vanilla's:** crops, fire and mob spawning follow vanilla's rain. The one exception is the optional sandstorm effects (below).
 
-Needs AtmospheraLib 0.17.11 or newer (current builds: Stratos 0.7.2, AtmospheraLib 0.17.11). Optional on both sides: a client without Stratos joins a server with it, and the
+Needs AtmospheraLib 0.17.11 or newer (current builds: Stratos 0.7.4, AtmospheraLib 0.19.0). Optional on both sides: a client without Stratos joins a server with it, and the
 reverse. On a server without Stratos, clients use vanilla's rain levels (no forecast).
 
 ## Settings
