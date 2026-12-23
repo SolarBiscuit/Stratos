@@ -20,6 +20,7 @@ public final class StratosClient {
     public static AtmosOption<SandLayers> sandLayers;
     public static AtmosOption<Double> sandHaze;
     public static AtmosOption<Boolean> sandHalfSize;
+    public static AtmosOption<Boolean> sandPartTimers;
 
     /** What a sandstorm is drawn from; each step adds to the one before. */
     public enum SandLayers {
@@ -66,6 +67,9 @@ public final class StratosClient {
         sandHalfSize = config.toggle("half_size", true, ChangeTier.LIVE, "Walls of dust in half size",
                 "Draw walls of dust and the haze behind them in half size, then fit them to the outlines in the picture. Off: "
                         + "in full size, which costs more and looks the same.");
+        sandPartTimers = config.toggle("part_timers", false, ChangeTier.LIVE, "Time each part of a sandstorm",
+                "For developers: while the library's GPU timers run, time walls, haze and grains one by one. The timers cost time "
+                        + "themselves.");
         config.fileOnly(false);
         config.register();
         // 0.3.1: the weather model's server settings, shown to the host of a singleplayer or LAN world.

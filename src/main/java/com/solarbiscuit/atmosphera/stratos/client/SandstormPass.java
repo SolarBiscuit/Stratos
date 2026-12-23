@@ -112,7 +112,8 @@ public final class SandstormPass {
             "u_Low", "u_Depth", "u_Lens");
     /** Walls and haze in half size: color times cover, and cover. Held only while a storm with walls blows. */
     private static final RenderTargets.Target LOW = RenderTargets.create("Stratos sand, half size", 2, GL30C.GL_RGBA16F, true);
-    private static final float[] NOTHING = new float[4];
+    /** Whether the parts of this frame's storm are timed one by one ({@code sand.part_timers}). */
+    private static boolean partTimers;
     /** The programs whose samplers are set: they never change, so once per compile. */
     private static int grainSet;
     private static int wallSet;
@@ -334,6 +335,7 @@ public final class SandstormPass {
         float depthB = FrameUniforms.depthM32(projection);
         float seconds = (float) (AtmosClock.worldSeconds(level, ctx.partialTick()) % 3600.0);
         GlStateSnapshot saved = GlStateSnapshot.save();
+        partTimers = StratosClient.sandPartTimers.get();
         GpuTimers.begin("stratos_sand_draw");
         try {
             bind(UNIT_COLUMN, ColumnField.ready() ? ColumnField.texture() : 0);
@@ -343,7 +345,10 @@ public final class SandstormPass {
             boolean soft = walls > 0 || veil;
             if (soft && half) {
                 LOW.bindWrite();
-                GL30C.glClearBufferfv(GL11C.GL_COLOR, 0, NOTHING);
+                // 0.7.4: the plain clear costs the render thread less than glClearBufferfv (AMD). It leaves the clear color at
+                // nothing, vanilla's own start value; vanilla sets its color before it clears the world's picture.
+                RenderSystem.clearColor(0f, 0f, 0f, 0f);
+                GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
                 // Gathers color times cover, so that the result can be laid over the scene in one go.
                 GL14C.glBlendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA);
             } else {
@@ -352,10 +357,8 @@ public final class SandstormPass {
             }
             if (soft) {
                 bind(UNIT_DEPTH, scene.depthTexture());
-                // 0.7.3: a timer for each part inside the whole. The card may work on two parts at once, so the parts are a
-                // guide; switching a part off is the proof.
                 if (walls > 0) {
-                    GpuTimers.begin("stratos_sand_walls");
+                    beginPart("stratos_sand_walls");
                     GlCalls.useProgram(WALL.id());
                     if (wallSet != WALL.id()) {
                         wallSet = WALL.id();
@@ -368,10 +371,10 @@ public final class SandstormPass {
                     GL20C.glUniform4f(WALL.u(10), depthA, depthB, half ? 0.25f * scene.width() : 0.5f * scene.width(),
                             half ? 0.25f * scene.height() : 0.5f * scene.height());
                     GlCalls.drawArraysInstanced(GL11C.GL_TRIANGLE_STRIP, 0, 4, walls);
-                    GpuTimers.end("stratos_sand_walls");
+                    endPart("stratos_sand_walls");
                 }
                 if (veil) {
-                    GpuTimers.begin("stratos_sand_haze");
+                    beginPart("stratos_sand_haze");
                     GlCalls.useProgram(VEIL.id());
                     if (veilSet != VEIL.id()) {
                         veilSet = VEIL.id();
@@ -383,7 +386,7 @@ public final class SandstormPass {
                     GL20C.glUniform4f(VEIL.u(COMMON + 3), COLOR[0], COLOR[1], COLOR[2], cover);
                     GL20C.glUniform4f(VEIL.u(COMMON + 4), 0.012f + 0.02f * here, 0f, 0f, 0f);
                     GlCalls.drawArrays(GL11C.GL_TRIANGLES, 0, 3);
-                    GpuTimers.end("stratos_sand_haze");
+                    endPart("stratos_sand_haze");
                 }
                 if (half && RenderTargets.bindColorOnly(scene)) {
                     spread(depthA, depthB);
@@ -397,7 +400,7 @@ public final class SandstormPass {
             if (grains > 0) {
                 // Into the scene's own framebuffer: the hardware tests the depth (AP-S2), nothing writes it.
                 hardwareDepth(scene);
-                GpuTimers.begin("stratos_sand_grains");
+                beginPart("stratos_sand_grains");
                 GlCalls.useProgram(GRAIN.id());
                 if (grainSet != GRAIN.id()) {
                     grainSet = GRAIN.id();
@@ -407,7 +410,7 @@ public final class SandstormPass {
                 common(GRAIN, camera, seconds, false);
                 places(GRAIN, ctx, camera, storm, layers, 0.7f * Math.min(1f, 0.4f + near));
                 GlCalls.drawArraysInstanced(GL11C.GL_TRIANGLE_STRIP, 0, 4, grains);
-                GpuTimers.end("stratos_sand_grains");
+                endPart("stratos_sand_grains");
             }
         } finally {
             GpuTimers.end("stratos_sand_draw");
@@ -418,13 +421,29 @@ public final class SandstormPass {
         }
     }
 
+    /**
+     * A timer for one part inside the whole (0.7.3; since 0.7.4 only on request: together they cost the render thread
+     * about half as much as the pass itself). The card may work on two parts at once, so the parts are a guide; switching a part off is the proof.
+     */
+    private static void beginPart(String section) {
+        if (partTimers) {
+            GpuTimers.begin(section);
+        }
+    }
+
+    private static void endPart(String section) {
+        if (partTimers) {
+            GpuTimers.end(section);
+        }
+    }
+
     private static void blendOver() {
         GL14C.glBlendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
     }
 
     /** Lays {@link #LOW} over the scene, whose color-only framebuffer is bound. */
     private static void spread(float depthA, float depthB) {
-        GpuTimers.begin("stratos_sand_spread");
+        beginPart("stratos_sand_spread");
         GL14C.glBlendFuncSeparate(GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
         bind(UNIT_LOW, LOW.texture());
         GlCalls.useProgram(SPREAD.id());
@@ -436,7 +455,7 @@ public final class SandstormPass {
         GL20C.glUniform2f(SPREAD.u(2), depthA, depthB);
         GlCalls.drawArrays(GL11C.GL_TRIANGLES, 0, 3);
         bind(UNIT_LOW, 0);
-        GpuTimers.end("stratos_sand_spread");
+        endPart("stratos_sand_spread");
     }
 
     /**
