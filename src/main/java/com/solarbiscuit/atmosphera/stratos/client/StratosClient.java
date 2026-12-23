@@ -19,6 +19,7 @@ public final class StratosClient {
     public static AtmosOption<Double> sandSpeed;
     public static AtmosOption<SandLayers> sandLayers;
     public static AtmosOption<Double> sandHaze;
+    public static AtmosOption<Boolean> sandHalfSize;
 
     /** What a sandstorm is drawn from; each step adds to the one before. */
     public enum SandLayers {
@@ -61,6 +62,11 @@ public final class StratosClient {
                         + "walls of dust in the distance.");
         sandHaze = config.percent("haze", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Sandstorm haze",
                 "How thick the tan haze of a sandstorm is (0% turns it off). Atmosphera's own sandstorm fog is not changed.");
+        config.fileOnly(true);
+        sandHalfSize = config.toggle("half_size", true, ChangeTier.LIVE, "Walls of dust in half size",
+                "Draw walls of dust and the haze behind them in half size, then fit them to the outlines in the picture. Off: "
+                        + "in full size, which costs more and looks the same.");
+        config.fileOnly(false);
         config.register();
         // 0.3.1: the weather model's server settings, shown to the host of a singleplayer or LAN world.
         AtmosConfig server = AtmosConfig.serverView(Stratos.MOD_ID, "Stratos");

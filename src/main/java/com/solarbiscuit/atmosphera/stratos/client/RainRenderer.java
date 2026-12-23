@@ -221,6 +221,7 @@ public final class RainRenderer {
         }
         FrameUniforms.update(AtmosClient.frame());
         GlStateSnapshot saved = GlStateSnapshot.save();
+        boolean timed = false;
         try {
             if (!shaderDepth) {
                 SandstormPass.hardwareDepth(scene);
@@ -229,6 +230,7 @@ public final class RainRenderer {
             } else {
                 return;
             }
+            timed = true;
             GpuTimers.begin("stratos_rain_draw");
             SandstormPass.bind(0, PrecipitationMap.texture());
             SandstormPass.bind(1, mc.getTextureManager().getTexture(RAIN).getId());
@@ -258,16 +260,18 @@ public final class RainRenderer {
                     0.5f * opacity * alphaK * Math.min(1f, rain * 1.5f));
             GL20C.glUniform4f(PROGRAM.u(6), fog[0] * daylight, fog[1] * daylight, fog[2] * daylight, dark);
             GL20C.glUniform4f(PROGRAM.u(7), lenK, widthK, speedK, 0f);
-            GL20C.glUniform4f(PROGRAM.u(8), PrecipitationMap.atX(camera), PrecipitationMap.atZ(camera), 1f, 0f);
+            GL20C.glUniform4f(PROGRAM.u(8), PrecipitationMap.atX(camera), PrecipitationMap.atZ(camera),
+                    PrecipitationMap.texture() != 0 ? 1f : 0f, 0f);
             org.joml.Matrix4f m = ctx.viewProjection();
             GL20C.glUniform2f(PROGRAM.u(9), SandstormPass.rowLength(m.m00(), m.m10(), m.m20()),
                     SandstormPass.rowLength(m.m01(), m.m11(), m.m21()));
             // 0.5.4: four corners a streak as a strip (was six vertices).
             GlCalls.drawArraysInstanced(GL11C.GL_TRIANGLE_STRIP, 0, 4, count);
             rainFrame = AtmosClient.frame();
-            GL11C.glDisable(GL11C.GL_BLEND);
-            GpuTimers.end("stratos_rain_draw");
         } finally {
+            if (timed) {
+                GpuTimers.end("stratos_rain_draw");
+            }
             for (int i = 0; i < 4; i++) {
                 SandstormPass.bind(i, 0);
             }
@@ -410,7 +414,9 @@ public final class RainRenderer {
                 vec2 rel = mod(p - u_Cam.xz - slant * y + 24.0, 48.0) - 24.0;
                 vec3 base = vec3(rel.x, y, rel.y);
                 // A thin quad along the fall, turned to face the eye.
-                vec3 side = normalize(cross(fall, normalize(base) + vec3(0.0, 1e-4, 0.0)));
+                // 0.7.3: a streak that points straight at the eye has no side; it gets no width instead of not a number.
+                vec3 side = cross(fall, base / max(length(base), 1e-4) + vec3(0.0, 1e-4, 0.0));
+                side /= max(length(side), 1e-6);
                 float width = (0.022 + 0.0025 * length(base)) * u_Kind.y;
                 vec3 pos = base + side * (q.x - 0.5) * width + fall * q.y * len;
                 v_Uv = q;

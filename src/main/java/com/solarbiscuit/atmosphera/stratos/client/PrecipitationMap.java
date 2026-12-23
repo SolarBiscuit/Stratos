@@ -1,9 +1,11 @@
 package com.solarbiscuit.atmosphera.stratos.client;
 
 import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
+import com.solarbiscuit.atmosphera.lib.gpu.AtmosGl;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.NativeMemory;
+import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.Uploads;
 import com.solarbiscuit.atmosphera.lib.world.SandRule;
 import net.minecraft.client.Minecraft;
@@ -66,7 +68,9 @@ public final class PrecipitationMap {
 
     static void register() {
         MinecraftForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> {
-            if (texture != 0 && e.getLevel().isClientSide()) {
+            // 0.7.3: only the level the player is in. Mods load chunks into client levels of their own (previews, views
+            // through portals), and those queued their coordinates here.
+            if (texture != 0 && e.getLevel() == Minecraft.getInstance().level) {
                 int tx = e.getChunk().getPos().getMinBlockX() / PrecipitationGrid.TEXEL;
                 int tz = e.getChunk().getPos().getMinBlockZ() / PrecipitationGrid.TEXEL;
                 for (int i = 0; i < 16; i++) {
@@ -156,6 +160,10 @@ public final class PrecipitationMap {
         return GRID.anyStorm();
     }
 
+    static boolean anySand() {
+        return GRID.anySand();
+    }
+
     /** Whether vanilla could draw snow within {@code reach} blocks. Columns not read yet count as snow. */
     static boolean snowWithin(Vec3 camera, double reach) {
         return GRID.within(camera.x, camera.z, reach, PrecipitationGrid.SNOW, true);
@@ -179,24 +187,40 @@ public final class PrecipitationMap {
     }
 
     private static void create() {
-        texture = GpuResources.texture("Stratos precipitation map");
-        staging = NativeMemory.calloc(BYTES);
-        int unit = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
-        GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(0));
-        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
-        Uploads.begin(1);
+        // 0.7.3: both or neither. A texture without its buffer (an allocation that failed) was taken for a finished map.
+        ByteBuffer buffer = NativeMemory.calloc(BYTES);
+        int made = 0;
+        boolean done = false;
+        int unit = AtmosGl.getInteger(GL13C.GL_ACTIVE_TEXTURE);
         try {
-            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_R8, PrecipitationGrid.N, PrecipitationGrid.N, 0,
-                    GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
+            made = GpuResources.texture("Stratos precipitation map");
+            GL13C.glActiveTexture(PostUnits.texture(0));
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, made);
+            Uploads.begin(1);
+            try {
+                GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_R8, PrecipitationGrid.N, PrecipitationGrid.N, 0,
+                        GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, buffer);
+            } finally {
+                Uploads.end();
+            }
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL12C.GL_TEXTURE_MAX_LEVEL, 0);
+            GpuResources.textureBytes(made, BYTES);
+            done = true;
         } finally {
-            Uploads.end();
+            GL13C.glActiveTexture(PostUnits.texture(0));
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GL13C.glActiveTexture(unit);
+            if (!done) {
+                if (made != 0) {
+                    GpuResources.deleteTexture(made);
+                }
+                NativeMemory.free(buffer);
+            }
         }
-        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
-        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
-        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL12C.GL_TEXTURE_MAX_LEVEL, 0);
-        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
-        GL13C.glActiveTexture(unit);
-        GpuResources.textureBytes(texture, BYTES);
+        texture = made;
+        staging = buffer;
         GRID.clear();
     }
 
@@ -206,24 +230,17 @@ public final class PrecipitationMap {
             return;
         }
         int n = PrecipitationGrid.N;
-        byte[] kinds = GRID.raw();
-        int unit = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
-        GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(0));
+        // 0.7.3: one upload from the first changed row to the last, at most 4 KB (it was one for each row, up to eight).
+        int first = Long.numberOfTrailingZeros(rows);
+        int count = 64 - Long.numberOfLeadingZeros(rows) - first;
+        int unit = AtmosGl.getInteger(GL13C.GL_ACTIVE_TEXTURE);
+        GL13C.glActiveTexture(PostUnits.texture(0));
         GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
         Uploads.begin(1);
         try {
-            if (Long.bitCount(rows) > 8) {
-                staging.clear();
-                staging.put(kinds).flip();
-                GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, 0, n, n, GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
-            } else {
-                for (; rows != 0L; rows &= rows - 1L) {
-                    int row = Long.numberOfTrailingZeros(rows);
-                    staging.clear();
-                    staging.put(kinds, row * n, n).flip();
-                    GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, row, n, 1, GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
-                }
-            }
+            staging.clear();
+            staging.put(GRID.raw(), first * n, count * n).flip();
+            GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, first, n, count, GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
         } finally {
             Uploads.end();
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);

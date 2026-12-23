@@ -85,7 +85,14 @@ public final class SandstormEffects {
         MinecraftForge.EVENT_BUS.addListener((TickEvent.LevelTickEvent e) -> {
             if (e.phase == TickEvent.Phase.END && e.side.isServer() && e.level instanceof ServerLevel level
                     && level.getGameTime() % 10L == 0L) {
-                tick(level);
+                try {
+                    tick(level);
+                } finally {
+                    // 0.7.3: also when the check fails half way: the lists hold mobs, and through them their level.
+                    KEEP.clear();
+                    SEEN.clear();
+                    BOXES.clear();
+                }
             }
         });
         // 0.5.5: a player who leaves a storm through a portal loses its slowdown (the new level may never check them).
@@ -134,10 +141,6 @@ public final class SandstormEffects {
         }
         Set<LivingEntity> keep = KEEP;
         Set<UUID> seen = SEEN;
-        keep.clear();
-        seen.clear();
-        // 0.7.0 (AP-S5): also after a check that an exception ended half way.
-        BOXES.clear();
         boolean any = false;
         for (ServerPlayer player : level.players()) {
             seen.add(player.getUUID());
@@ -170,7 +173,6 @@ public final class SandstormEffects {
         }
         senseMonsters(level, keep);
         storm.last.keySet().retainAll(seen);
-        seen.clear();
         Set<LivingEntity> previous = storm.affected;
         for (LivingEntity entity : previous) {
             if (!keep.contains(entity)) {
@@ -179,7 +181,6 @@ public final class SandstormEffects {
         }
         previous.clear();
         previous.addAll(keep);
-        keep.clear();
         if (any != storm.logged) {
             storm.logged = any;
             Stratos.LOGGER.info("[sandstorm] {}: effects {} (strength {})", level.dimension().location(), any ? "on" : "off",
@@ -227,7 +228,6 @@ public final class SandstormEffects {
                 }
             }
         }
-        BOXES.clear();
     }
 
     /** The greatest loss among a group's players whose box holds this one, 0 when none does. */

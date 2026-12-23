@@ -36,6 +36,7 @@ public final class PrecipitationGrid {
     /** One bit per row of {@link #kinds} that changed since {@link #takeDirtyRows}. */
     private long dirtyRows;
     private int storms;
+    private int sands;
 
     /** Floor division of a block coordinate to a texel coordinate. */
     public static int texel(double block) {
@@ -46,6 +47,10 @@ public final class PrecipitationGrid {
         return kind >= SAND;
     }
 
+    private static boolean isSand(byte kind) {
+        return kind == SAND || kind == RED_SAND;
+    }
+
     /** Empties everything; the next {@link #moveTo} places the window anew. */
     public void clear() {
         Arrays.fill(kinds, UNKNOWN);
@@ -53,6 +58,7 @@ public final class PrecipitationGrid {
         head = 0;
         waiting = 0;
         storms = 0;
+        sands = 0;
         placed = false;
         dirtyRows = -1L;
     }
@@ -160,6 +166,7 @@ public final class PrecipitationGrid {
             kinds[slot] = kind;
             dirtyRows |= 1L << (slot >> 6);
             storms += (isStorm(kind) ? 1 : 0) - (isStorm(before) ? 1 : 0);
+            sands += (isSand(kind) ? 1 : 0) - (isSand(before) ? 1 : 0);
         }
     }
 
@@ -190,6 +197,11 @@ public final class PrecipitationGrid {
     /** Whether sand or dust blows anywhere in the window. */
     public boolean anyStorm() {
         return storms > 0;
+    }
+
+    /** Whether sand, not only dust, blows anywhere in the window (0.7.3). */
+    public boolean anySand() {
+        return sands > 0;
     }
 
     /** The rows changed since the last call, one bit each. */
