@@ -232,6 +232,7 @@ final class SnowGlsl {
             out vec3 v_Rel;
             flat out vec4 v_Color;
             flat out vec3 v_Churn;
+            flat out float v_Roof;
 
             void main() {
                 uint h = snow_hash(uint(gl_InstanceID) * 2654435761u + 133u);
@@ -240,6 +241,7 @@ final class SnowGlsl {
                 float dist = length(at);
                 v_Uv = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
                 v_Rel = vec3(0.0);
+                v_Roof = ATMOS_NO_COLUMN;
                 v_Color = vec4(0.0);
                 float seed = snow_unit(snow_hash(h + 2u));
                 // The snow in a veil falls: its pattern runs down. It does not repeat, so it has a count of its own (here
@@ -265,6 +267,12 @@ final class SnowGlsl {
                 }
                 vec2 side = vec2(-at.y, at.x) / max(dist, 1.0);
                 v_Rel = foot + vec3(side.x, 0.0, side.y) * ((v_Uv.x - 0.5) * width) + vec3(0.0, v_Uv.y * height, 0.0);
+                // 0.8.1: the highest roof along the sheet, read every 2 blocks: above it no pixel has to look for one.
+                if (u_Wind.z > 0.5) {
+                    for (int i = 0; i <= 16; i++) {
+                        v_Roof = max(v_Roof, atmos_windTop(foot + vec3(side.x, 0.0, side.y) * ((float(i) / 16.0 - 0.5) * width)));
+                    }
+                }
                 v_Color = vec4(vec3(0.9, 0.93, 0.97) * sand_light(vec3(at.x, 0.0, at.y) / max(dist, 1.0)), alpha);
                 gl_Position = u_ViewProj * vec4(v_Rel, 1.0);
             }
@@ -277,6 +285,7 @@ final class SnowGlsl {
             in vec3 v_Rel;
             flat in vec4 v_Color;
             flat in vec3 v_Churn;  // x: seed, y: how far the pattern has fallen, z: its lean across the sheet
+            flat in float v_Roof;  // the highest roof along the sheet (world height)
             out vec4 fragColor;
 
             """ + SandGlsl.WALL_NOISE + """
@@ -287,21 +296,23 @@ final class SnowGlsl {
                 // Clear the middle of the view, so that what the player looks at stays readable.
                 float off = length(gl_FragCoord.xy - u_Lens.zw) / (2.0 * u_Lens.w);
                 float a = v_Color.a * body * mix(0.25, 1.0, smoothstep(0.1, 0.42, off));
-                if (a < 0.002) {
+                // 0.8.1: under 0.01 a veil changes no color by a whole step of 255.
+                if (a < 0.01) {
                     discard;
                 }
                 float scene = texelFetch(u_Depth, ivec2(gl_FragCoord.xy) * int(u_Wind.w), 0).r;
                 float behind = scene >= 1.0 ? 1e4 : u_Lens.y / (scene * 2.0 - 1.0 + u_Lens.x);
                 float here = u_Lens.y / (gl_FragCoord.z * 2.0 - 1.0 + u_Lens.x);
                 a *= clamp((behind - here) * 0.25, 0.0, 1.0);
-                if (a < 0.002 || u_Wind.z > 0.5 && v_Rel.y + u_Cam.y < atmos_windTop(v_Rel)) {
+                float y = v_Rel.y + u_Cam.y;
+                if (a < 0.008 || y < v_Roof && y < atmos_windTop(v_Rel)) {
                     discard;
                 }
                 // Streaks along the fall: the pattern is four times as long as wide and leans as the flakes do.
                 vec2 q = v_Uv * vec2(26.0, 18.0);
                 q = vec2((q.x + v_Churn.z * q.y) * 0.55, q.y * 0.14 + v_Churn.y) + v_Churn.x;
-                float n = 0.6 * wall_noise(q) + 0.4 * wall_noise(q * vec2(2.7, 2.0) + 7.0);
-                fragColor = vec4(v_Color.rgb, a * smoothstep(0.15, 0.8, n));
+                // 0.8.1: one noise, a little finer; the second cost as much as the first and hardly showed in a sheet this thin.
+                fragColor = vec4(v_Color.rgb, a * smoothstep(0.15, 0.9, wall_noise(q * vec2(1.6, 1.4))));
             }
             """;
 }

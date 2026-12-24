@@ -4,7 +4,7 @@
 
 # Stratos
 
-Weather for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) suite (Forge 1.20.1). **Current version: 0.8.0.**
+Weather for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) suite (Forge 1.20.1). **Current version: 0.8.1.**
 
 Named Vapora until 2026-11-12 (0.2.2 and older); the earlier Stratos (0.10.0 and older) is the sky mod, now Atmosphera.
 

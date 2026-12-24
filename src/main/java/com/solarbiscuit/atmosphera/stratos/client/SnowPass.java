@@ -54,8 +54,9 @@ import org.lwjgl.opengl.GL20C;
  * Off under a shaderpack and with Fabulous graphics, as the rain; vanilla's snow is then back. Render thread only.
  */
 public final class SnowPass {
-    private static final int VEILS = 18;
-    private static final float VEIL_OPACITY = 0.5f;
+    /** 0.8.1: 11, a little denser each; 18 overlapped and took over half of High's time in a blizzard. */
+    private static final int VEILS = 11;
+    private static final float VEIL_OPACITY = 0.7f;
     /** The haze of a full whiteout: the most it covers. It covers the whole screen, so ordinary snow (up to this level) has none. */
     private static final float HAZE = 0.42f;
     private static final float HAZE_FROM = 0.25f;
