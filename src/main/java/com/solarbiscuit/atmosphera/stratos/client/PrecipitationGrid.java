@@ -21,11 +21,22 @@ public final class PrecipitationGrid {
     public static final byte RED_SAND = 5;
     public static final byte DUST = 6;
 
+    /**
+     * 0.8.0: the snow line of a column, where rain turns to snow, in steps of 2 blocks above the world's floor. The two
+     * ends stand for columns without one: snow at every height, and rain at every height.
+     */
+    public static final int LINE_STEP = 2;
+    public static final int ALWAYS_SNOW = 0;
+    public static final int NEVER_SNOW = 255;
+
     private static final int MASK = N - 1;
     /** Slot offsets from the center, nearest first: (dz + N/2) * N + (dx + N/2). */
     private static final int[] SPIRAL = spiral();
 
     private final byte[] kinds = new byte[N * N];
+    /** 0.8.0: the snow lines, and the light of lamps near the ground (0 to 15). */
+    private final byte[] lines = new byte[N * N];
+    private final byte[] lights = new byte[N * N];
     private final int[] queue = new int[N * N];
     private final boolean[] queued = new boolean[N * N];
     private int head;
@@ -54,6 +65,8 @@ public final class PrecipitationGrid {
     /** Empties everything; the next {@link #moveTo} places the window anew. */
     public void clear() {
         Arrays.fill(kinds, UNKNOWN);
+        Arrays.fill(lines, (byte) 0);
+        Arrays.fill(lights, (byte) 0);
         Arrays.fill(queued, false);
         head = 0;
         waiting = 0;
@@ -160,7 +173,13 @@ public final class PrecipitationGrid {
         return low + (((slot >> 6) - low) & MASK);
     }
 
+    /** A column without a snow line of its own: snow or rain at every height. */
     public void set(int slot, byte kind) {
+        set(slot, kind, kind == SNOW ? ALWAYS_SNOW : NEVER_SNOW, 0);
+    }
+
+    /** 0.8.0: {@code line} from {@link #lineOf}, {@code light} 0 to 15. */
+    public void set(int slot, byte kind, int line, int light) {
         byte before = kinds[slot];
         if (before != kind) {
             kinds[slot] = kind;
@@ -168,6 +187,86 @@ public final class PrecipitationGrid {
             storms += (isStorm(kind) ? 1 : 0) - (isStorm(before) ? 1 : 0);
             sands += (isSand(kind) ? 1 : 0) - (isSand(before) ? 1 : 0);
         }
+        if (lines[slot] != (byte) line || lights[slot] != (byte) light) {
+            lines[slot] = (byte) line;
+            lights[slot] = (byte) light;
+            dirtyRows |= 1L << (slot >> 6);
+        }
+    }
+
+    /** The step of a height for {@link #set}: never one of the two ends, which mean "at every height". */
+    public static int lineOf(double y, int floor) {
+        return Math.max(ALWAYS_SNOW + 1, Math.min(NEVER_SNOW - 1, (int) Math.round((y - floor) / LINE_STEP)));
+    }
+
+    /**
+     * The snow line of a column: the lowest height at which it snows, to a step. {@code snows} answers for one height and
+     * must be cold above every height at which it is cold, as vanilla's temperature is. At most 2 + 8 questions.
+     */
+    public static int findLine(java.util.function.IntPredicate snows, int low, int high, int floor) {
+        if (snows.test(low)) {
+            return ALWAYS_SNOW;
+        }
+        if (!snows.test(high)) {
+            return NEVER_SNOW;
+        }
+        while (high - low > LINE_STEP) {
+            int middle = Math.floorDiv(low + high, 2);
+            if (snows.test(middle)) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        return lineOf(high, floor);
+    }
+
+    /**
+     * 0.8.0: whether snow ({@code snow}) or rain falls within {@code reach} blocks (a square), at a height between
+     * {@code low} and {@code high}. Columns not read yet count when {@code orUnknown}.
+     */
+    public boolean fallsWithin(double x, double z, double reach, boolean snow, double low, double high, int floor,
+                               boolean orUnknown) {
+        int from = lineOf(low, floor);
+        int to = lineOf(high, floor);
+        int x1 = texel(x + reach);
+        int z1 = texel(z + reach);
+        for (int tz = texel(z - reach); tz <= z1; tz++) {
+            for (int tx = texel(x - reach); tx <= x1; tx++) {
+                byte k = at(tx, tz);
+                if (k == UNKNOWN) {
+                    if (orUnknown) {
+                        return true;
+                    }
+                } else if (k == RAIN || k == SNOW) {
+                    int line = lines[slot(tx, tz)] & 255;
+                    if (snow ? line <= to : line > from) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 0.8.0: how much of what falls at a texel is snow at a height, 0 to 1 over the 4-block sleet band. 0 where nothing falls. */
+    public float snowShare(int tx, int tz, double y, int floor) {
+        byte k = at(tx, tz);
+        if (k != RAIN && k != SNOW) {
+            return 0f;
+        }
+        return share(lines[slot(tx, tz)] & 255, y, floor);
+    }
+
+    /** The same as {@code stratos_snowShare} in the shaders. */
+    public static float share(int line, double y, int floor) {
+        if (line == ALWAYS_SNOW) {
+            return 1f;
+        }
+        if (line == NEVER_SNOW) {
+            return 0f;
+        }
+        return (float) Math.max(0.0, Math.min(1.0, (y - (floor + line * LINE_STEP) + 2.0) * 0.25));
     }
 
     public byte get(int slot) {
@@ -211,8 +310,11 @@ public final class PrecipitationGrid {
         return rows;
     }
 
-    public byte[] raw() {
-        return kinds;
+    /** 0.8.0: rows for the texture, 4 bytes a texel: kind, snow line, lamp light, 0. */
+    public void write(java.nio.ByteBuffer out, int firstRow, int rows) {
+        for (int slot = firstRow * N, end = slot + rows * N; slot < end; slot++) {
+            out.put(kinds[slot]).put(lines[slot]).put(lights[slot]).put((byte) 0);
+        }
     }
 
     public int centerX() {

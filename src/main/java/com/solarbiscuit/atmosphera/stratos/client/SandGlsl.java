@@ -316,16 +316,8 @@ final class SandGlsl {
             }
             """;
 
-    static final String WALL_FRAGMENT = """
-            uniform sampler2D u_Depth;
-            uniform vec4 u_Lens;   // xy: this projection's untilted depth terms (FrameUniforms.depthM22, depthM32),
-                                   // zw: half the size of what is drawn to, in pixels
-            in vec2 v_Uv;
-            in vec3 v_Rel;
-            flat in vec4 v_Color;
-            flat in vec2 v_Churn;
-            out vec4 fragColor;
-
+    /** Value noise for the folds of walls and veils. */
+    static final String WALL_NOISE = """
             float wall_hash(vec2 c) {
                 uvec2 q = uvec2(ivec2(c)) * uvec2(1597334673u, 3812015801u);
                 return float(((q.x ^ q.y) * 1597334673u) >> 8u) / 16777216.0;
@@ -337,6 +329,19 @@ final class SandGlsl {
                 return mix(mix(wall_hash(i), wall_hash(i + vec2(1.0, 0.0)), f.x),
                         mix(wall_hash(i + vec2(0.0, 1.0)), wall_hash(i + vec2(1.0, 1.0)), f.x), f.y);
             }
+            """;
+
+    static final String WALL_FRAGMENT = """
+            uniform sampler2D u_Depth;
+            uniform vec4 u_Lens;   // xy: this projection's untilted depth terms (FrameUniforms.depthM22, depthM32),
+                                   // zw: half the size of what is drawn to, in pixels
+            in vec2 v_Uv;
+            in vec3 v_Rel;
+            flat in vec4 v_Color;
+            flat in vec2 v_Churn;
+            out vec4 fragColor;
+
+            """ + WALL_NOISE + """
 
             // 0.7.3: the cheap tests first (shape, depth, roof), the noise last. It came first, so every pixel of a sheet paid
             // for it, also behind hills and at the sheet's empty edges. The picture is the same.

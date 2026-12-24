@@ -5,6 +5,7 @@ import com.solarbiscuit.atmosphera.lib.wind.Wind;
 import com.solarbiscuit.atmosphera.lib.wind.WindVector;
 import com.solarbiscuit.atmosphera.lib.world.SandRule;
 import com.solarbiscuit.atmosphera.lib.world.Weather;
+import com.solarbiscuit.atmosphera.stratos.Blizzard;
 import com.solarbiscuit.atmosphera.stratos.Sandstorm;
 import com.solarbiscuit.atmosphera.stratos.Stratos;
 import net.minecraft.core.BlockPos;
@@ -18,6 +19,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -38,6 +40,9 @@ import java.util.WeakHashMap;
  * half of it, both grow with the wind, and the strength rises over about 5 s as the client's does. No damage, no
  * blindness; nothing is saved (transient modifiers), and everything comes off when the storm ends, the player leaves
  * it, or the setting is turned off. Checked every 10 ticks.
+ * <p>
+ * 0.8.0: with {@code weather.blizzard_effects} (off by default) walking into the wind of a blizzard is slowed the same way, where
+ * it snows on a player under open sky. Only the slowdown: mobs keep their range.
  * <p>
  * Server thread only: the static working sets below are reused by each level's tick in turn.
  */
@@ -60,7 +65,10 @@ public final class SandstormEffects {
         final Set<LivingEntity> affected = Collections.newSetFromMap(new WeakHashMap<>());
         /** 0.7.0 (D8): eased; it jumped to the kind's full strength when a spell began. */
         float strength;
+        /** 0.8.0: the blizzard's, eased the same way; 0 while its setting is off. */
+        float blizzard;
         boolean logged;
+        boolean blizzardLogged;
         /**
          * 0.5.5: whether the last check could have set a modifier. A level with no storm and none set is not walked; after
          * a storm, one more check takes everything off.
@@ -113,22 +121,30 @@ public final class SandstormEffects {
 
     private static void tick(ServerLevel level) {
         boolean on = StratosServerConfig.loaded() && StratosServerConfig.sandstormEffects.get();
+        boolean snowOn = StratosServerConfig.loaded() && StratosServerConfig.blizzardEffects.get();
         Storm storm = STORMS.get(level.dimension());
         float target = 0f;
-        if (on && level.isRaining() && level.dimensionType().hasSkyLight()) {
+        float snowTarget = 0f;
+        if ((on || snowOn) && level.isRaining() && level.dimensionType().hasSkyLight()) {
             Weather.State state = Weather.published(level.dimension());
-            target = (state != null ? Sandstorm.strength(state.type()) : 0.75f) * Math.min(1f, level.getRainLevel(1f));
+            float rain = Math.min(1f, level.getRainLevel(1f));
+            target = on ? (state != null ? Sandstorm.strength(state.type()) : 0.75f) * rain : 0f;
+            // Without the weather model a thunderstorm is a blizzard.
+            snowTarget = snowOn ? (state != null ? Blizzard.strength(state.type()) : level.getThunderLevel(1f)) * rain : 0f;
         }
         if (storm == null) {
-            if (target <= 0.01f) {
+            if (target <= 0.01f && snowTarget <= 0.01f) {
                 return;
             }
             storm = new Storm();
             STORMS.put(level.dimension(), storm);
         }
         storm.strength = on ? AtmosMath.approach(storm.strength, target, CHECK, target > storm.strength ? RISE : SETTLE) : 0f;
+        storm.blizzard = snowOn
+                ? AtmosMath.approach(storm.blizzard, snowTarget, CHECK, snowTarget > storm.blizzard ? RISE : SETTLE) : 0f;
         float strength = storm.strength;
-        if (strength <= 0.01f) {
+        float blizzard = storm.blizzard;
+        if (strength <= 0.01f && blizzard <= 0.01f) {
             if (!storm.active) {
                 return;
             }
@@ -142,16 +158,21 @@ public final class SandstormEffects {
         Set<LivingEntity> keep = KEEP;
         Set<UUID> seen = SEEN;
         boolean any = false;
+        boolean anySnow = false;
         for (ServerPlayer player : level.players()) {
             seen.add(player.getUUID());
             BlockPos pos = player.blockPosition();
-            float effect = strength > 0.01f && !player.isSpectator() && level.canSeeSky(pos.above())
-                    ? strength * Sandstorm.effect(SandRule.sandAt(level, pos)) : 0f;
+            boolean outside = !player.isSpectator() && level.canSeeSky(pos.above());
+            float effect = strength > 0.01f && outside ? strength * Sandstorm.effect(SandRule.sandAt(level, pos)) : 0f;
+            // Sand and snow never fall in the same place: sand needs a biome without precipitation.
+            float snow = blizzard > 0.01f && outside && effect == 0f
+                    && level.getBiome(pos).value().getPrecipitationAt(pos) == Biome.Precipitation.SNOW ? blizzard : 0f;
             Vec3 now = player.position();
             Vec3 last = storm.last.put(player.getUUID(), now);
             double slow = 0.0;
-            if (effect > 0f) {
-                any = true;
+            if (effect > 0f || snow > 0f) {
+                any |= effect > 0f;
+                anySnow |= snow > 0f;
                 Wind.sample(level, now.x, now.y, now.z, 1f, WIND);
                 if (last != null) {
                     double dx = now.x - last.x;
@@ -160,9 +181,11 @@ public final class SandstormEffects {
                     if (len > 0.05) {
                         // Into the wind: the walk's direction against the direction the wind blows towards.
                         double into = -(dx * WIND.dirX + dz * WIND.dirZ) / len;
-                        slow = Sandstorm.slowdown(effect, into, WIND.strength);
+                        slow = Sandstorm.slowdown(Math.max(effect, snow), into, WIND.strength);
                     }
                 }
+            }
+            if (effect > 0f) {
                 if (loss.length == BOXES.size()) {
                     loss = java.util.Arrays.copyOf(loss, loss.length * 2);
                 }
@@ -185,6 +208,11 @@ public final class SandstormEffects {
             storm.logged = any;
             Stratos.LOGGER.info("[sandstorm] {}: effects {} (strength {})", level.dimension().location(), any ? "on" : "off",
                     String.format(java.util.Locale.ROOT, "%.2f", strength));
+        }
+        if (anySnow != storm.blizzardLogged) {
+            storm.blizzardLogged = anySnow;
+            Stratos.LOGGER.info("[blizzard] {}: effects {} (strength {})", level.dimension().location(), anySnow ? "on" : "off",
+                    String.format(java.util.Locale.ROOT, "%.2f", blizzard));
         }
     }
 

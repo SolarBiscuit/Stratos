@@ -21,7 +21,6 @@ import com.solarbiscuit.atmosphera.lib.util.AtmosMath;
 import com.solarbiscuit.atmosphera.lib.wind.AtmosClock;
 import com.solarbiscuit.atmosphera.lib.wind.Wind;
 import com.solarbiscuit.atmosphera.lib.wind.WindVector;
-import com.solarbiscuit.atmosphera.lib.world.CanopyBlocks;
 import com.solarbiscuit.atmosphera.lib.world.ColumnField;
 import com.solarbiscuit.atmosphera.lib.world.ColumnFieldShader;
 import com.solarbiscuit.atmosphera.lib.world.SandRule;
@@ -31,17 +30,12 @@ import com.solarbiscuit.atmosphera.stratos.Sandstorm;
 import com.solarbiscuit.atmosphera.stratos.Stratos;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
-import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
 
@@ -61,6 +55,7 @@ import org.lwjgl.opengl.GL30C;
  *   <li><b>Shelter (SR-9):</b> under trees and in ruins the haze stays; in a closed house or a cave it fades over a second.</li>
  *   <li><b>One haze:</b> while Atmosphera's fog carries the storm in the distance, this haze keeps to the first 32 blocks.</li>
  * </ul>
+ * 0.8.0: the haze, the half-size picture ({@link SoftLayer}) and the shelter ({@link Shelter}) are shared with the snow.
  * Off under a shaderpack and with Fabulous graphics, as the rain. Render thread only.
  */
 public final class SandstormPass {
@@ -72,23 +67,16 @@ public final class SandstormPass {
     /** The haze at a full storm: the most it covers, and 1 / its reach in blocks from the weakest storm to the full one. */
     private static final float HAZE = 0.3f;
     private static final float DUST_HAZE = 0.24f;
-    /** Seconds a storm takes to rise and to settle, and the haze to follow the shelter. */
+    /** Seconds a storm takes to rise and to settle. */
     private static final float RISE = 5f;
     private static final float SETTLE = 2f;
-    private static final float SHELTER = 1f;
     /** AP-S6: after this many frames without the pass, what was eased belongs to the past. */
     private static final int GAP = 2;
-    private static final int OPEN_REACH = 6;
-    private static final int[] DIR_X = {1, 1, 0, -1, -1, -1, 0, 1};
-    private static final int[] DIR_Z = {0, 1, 1, 1, 0, -1, -1, -1};
 
-    private static final int UNIT_DEPTH = 0;
-    private static final int UNIT_COLUMN = 1;
-    private static final int UNIT_MAP = 2;
-    private static final int UNIT_LOW = 3;
-
-    /** The first uniforms of all three programs, in the order {@link #common} sets them. */
-    private static final int COMMON = 3;
+    private static final int UNIT_DEPTH = SoftLayer.UNIT_DEPTH;
+    private static final int UNIT_COLUMN = SoftLayer.UNIT_COLUMN;
+    private static final int UNIT_MAP = SoftLayer.UNIT_MAP;
+    private static final int COMMON = SoftLayer.COMMON;
 
     private static final PostProgram GRAIN = new PostProgram(Stratos.LOGGER, "Stratos sand grains", "Stratos sandstorms",
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + PrecipitationMap.GLSL + SandGlsl.COMMON + SandGlsl.PLACES
@@ -101,31 +89,20 @@ public final class SandstormPass {
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + SandGlsl.COMMON + SandGlsl.WALL_FRAGMENT,
             "u_Cam", "u_Wind", "u_Band", "u_ViewProj", "u_Drift", "u_Cull", "u_MapAt", "atmos_ColumnField", "u_Map",
             "u_Depth", "u_Lens");
-    private static final PostProgram VEIL = new PostProgram(Stratos.LOGGER, "Stratos sand haze", "Stratos sand haze",
-            () -> GlslPrograms.header() + SandGlsl.COMMON + SandGlsl.HAZE_VERTEX,
-            () -> GlslPrograms.header() + SandGlsl.COMMON + SandGlsl.HAZE_FRAGMENT,
-            "u_Cam", "u_Wind", "u_Band", "u_InvViewProj", "u_Depth", "u_Lens", "u_Haze", "u_Reach");
-    /** Puts walls and haze over the scene when they were drawn in half size (0.7.3). */
-    private static final PostProgram SPREAD = new PostProgram(Stratos.LOGGER, "Stratos sand spread", "Stratos sand in half size",
-            () -> SandGlsl.SPREAD_VERTEX,
-            () -> GlslPrograms.header() + SandGlsl.SPREAD_FRAGMENT,
-            "u_Low", "u_Depth", "u_Lens");
-    /** Walls and haze in half size: color times cover, and cover. Held only while a storm with walls blows. */
-    private static final RenderTargets.Target LOW = RenderTargets.create("Stratos sand, half size", 2, GL30C.GL_RGBA16F, true);
+
     /** Whether the parts of this frame's storm are timed one by one ({@code sand.part_timers}). */
     private static boolean partTimers;
     /** The programs whose samplers are set: they never change, so once per compile. */
     private static int grainSet;
     private static int wallSet;
-    private static int veilSet;
-    private static int spreadSet;
     private static int vao;
 
     private static AtmosFeature feature;
     private static final Weather.Sample WEATHER = new Weather.Sample();
     private static final WindVector WIND = new WindVector();
-    private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
     private static final Object COLUMN_OWNER = new Object();
+    private static final SoftLayer.Storm STORM = new SoftLayer.Storm();
+    private static final Shelter SHELTER = new Shelter();
 
     private static long lastFrame = -1;
     /** The pass runs again after a gap: a storm that is under way is taken over at its strength, not raised from nothing. */
@@ -145,8 +122,6 @@ public final class SandstormPass {
     private static float windZ;
     private static float gust;
     private static float open = 1f;
-    private static float openTarget = 1f;
-    private static float openAge = Float.MAX_VALUE;
 
     private SandstormPass() {
     }
@@ -161,7 +136,7 @@ public final class SandstormPass {
         AtmosReload.register(Stratos.MOD_ID, SandstormPass::release);
         AtmosClient.onLeaveLevel(() -> {
             reset();
-            LOW.release();
+            SoftLayer.releasePicture();
         });
     }
 
@@ -172,8 +147,7 @@ public final class SandstormPass {
         kind = SandRule.Kind.NONE;
         gust = 0f;
         open = 1f;
-        openTarget = 1f;
-        openAge = Float.MAX_VALUE;
+        SHELTER.reset();
         lastFrame = -1;
         // 0.7.3: the first step after a gap counts as no movement (the distance check fails on NaN).
         lastX = lastZ = Double.NaN;
@@ -199,7 +173,7 @@ public final class SandstormPass {
             // Fair weather: no map, no weather and no wind to read.
             near = here = 0f;
             resumed = false;
-            LOW.release();
+            SoftLayer.idle();
             SandSignal.set(frame, 0f, SandRule.Kind.NONE);
             return;
         }
@@ -214,7 +188,7 @@ public final class SandstormPass {
             return;
         }
         ColumnField.use(COLUMN_OWNER, level, 256);
-        shelter(level, camera, dt);
+        open = SHELTER.step(level, camera, dt);
         draw(ctx, scene, level, camera, storm);
     }
 
@@ -267,49 +241,6 @@ public final class SandstormPass {
         return 0.6f + 0.4f * gust;
     }
 
-    /** SR-9: how much of the haze comes in where the camera is, worked out 4 times a second and eased over a second. */
-    private static void shelter(ClientLevel level, Vec3 camera, float dt) {
-        openAge += dt;
-        if (openAge >= 0.25f) {
-            boolean first = openAge > 1e6f;
-            openAge = 0f;
-            openTarget = openness(level, camera);
-            if (first) {
-                open = openTarget;
-            }
-        }
-        open = AtmosMath.approach(open, openTarget, dt, SHELTER);
-    }
-
-    private static float openness(ClientLevel level, Vec3 camera) {
-        int x = Mth.floor(camera.x);
-        int y = Mth.floor(camera.y);
-        int z = Mth.floor(camera.z);
-        if (!ColumnField.ready() || skyAbove(x, z, camera.y, true)) {
-            return 1f;
-        }
-        int directions = 0;
-        for (int d = 0; d < 8; d++) {
-            for (int i = 1; i <= OPEN_REACH; i++) {
-                int bx = x + DIR_X[d] * i;
-                int bz = z + DIR_Z[d] * i;
-                BlockState state = level.getBlockState(POS.set(bx, y, bz));
-                if (state.blocksMotion() && !state.is(BlockTags.LEAVES) && CanopyBlocks.of(state) != CanopyBlocks.FENCE) {
-                    break;
-                }
-                if (skyAbove(bx, bz, camera.y, false)) {
-                    directions++;
-                    break;
-                }
-            }
-        }
-        return SandMotion.openness(directions, level.getBrightness(LightLayer.SKY, POS.set(x, y, z)));
-    }
-
-    /** Whether nothing but leaves and fences is above a height in a column; {@code unknown} for a column not scanned yet. */
-    private static boolean skyAbove(int x, int z, double y, boolean unknown) {
-        return ColumnField.rainRaw(x, z) == 0 ? unknown : ColumnField.windTop(x, z) <= y;
-    }
 
     private static void draw(PostPasses.Context ctx, RenderTargets.Scene scene, ClientLevel level, Vec3 camera, boolean storm) {
         StratosClient.SandLayers layers = StratosClient.sandLayers.get();
@@ -319,7 +250,7 @@ public final class SandstormPass {
         int walls = near > 0.05f && layers == StratosClient.SandLayers.WALLS && PrecipitationMap.anySand() && WALL.ready()
                 ? (int) (WALLS * Math.min(1f, 0.5f + 0.5f * density)) : 0;
         float cover = (kind == SandRule.Kind.DUST ? DUST_HAZE : HAZE) * here * open * StratosClient.sandHaze.get().floatValue();
-        boolean veil = cover > 0.003f && VEIL.ready();
+        boolean veil = cover > 0.003f && SoftLayer.hazeReady();
         if (grains == 0 && walls == 0 && !veil) {
             return;
         }
@@ -328,12 +259,18 @@ public final class SandstormPass {
         }
         // 0.7.3: walls and the haze over them in half size. They were two thirds and one third of the storm's cost, nearly all of
         // it pixels. The haze alone stays in full size: putting it back costs as much as drawing it.
-        boolean half = walls > 0 && StratosClient.sandHalfSize.get() && SPREAD.ready() && LOW.ensure(scene);
+        boolean half = walls > 0 && StratosClient.sandHalfSize.get() && SoftLayer.halfReady(scene);
         FrameUniforms.update(AtmosClient.frame());
+        STORM.camera = camera;
+        STORM.seconds = (float) (AtmosClock.worldSeconds(level, ctx.partialTick()) % 3600.0);
+        STORM.windX = windX;
+        STORM.windZ = windZ;
+        STORM.phase = phase;
+        STORM.bands = bandStrength();
+        STORM.fogShare = SandSignal.fogShare(AtmosClient.frame());
         Matrix4f projection = ctx.projection();
         float depthA = FrameUniforms.depthM22(projection);
         float depthB = FrameUniforms.depthM32(projection);
-        float seconds = (float) (AtmosClock.worldSeconds(level, ctx.partialTick()) % 3600.0);
         GlStateSnapshot saved = GlStateSnapshot.save();
         partTimers = StratosClient.sandPartTimers.get();
         GpuTimers.begin("stratos_sand_draw");
@@ -342,20 +279,9 @@ public final class SandstormPass {
             bind(UNIT_MAP, PrecipitationMap.texture());
             GL11C.glEnable(GL11C.GL_BLEND);
             GlCalls.bindVertexArray(vao);
-            boolean soft = walls > 0 || veil;
-            if (soft && half) {
-                LOW.bindWrite();
-                // 0.7.4: the plain clear costs the render thread less than glClearBufferfv (AMD). It leaves the clear color at
-                // nothing, vanilla's own start value; vanilla sets its color before it clears the world's picture.
-                RenderSystem.clearColor(0f, 0f, 0f, 0f);
-                GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
-                // Gathers color times cover, so that the result can be laid over the scene in one go.
-                GL14C.glBlendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA);
-            } else {
-                blendOver();
-                soft = soft && RenderTargets.bindColorOnly(scene);
-            }
-            if (soft) {
+            if (walls == 0 && !veil) {
+                SoftLayer.blendOver();
+            } else if (SoftLayer.open(scene, half)) {
                 bind(UNIT_DEPTH, scene.depthTexture());
                 if (walls > 0) {
                     beginPart("stratos_sand_walls");
@@ -366,7 +292,7 @@ public final class SandstormPass {
                         GL20C.glUniform1i(WALL.u(8), PostUnits.unit(UNIT_MAP));
                         GL20C.glUniform1i(WALL.u(9), PostUnits.unit(UNIT_DEPTH));
                     }
-                    common(WALL, camera, seconds, half);
+                    SoftLayer.common(WALL, STORM, half);
                     places(WALL, ctx, camera, storm, layers, WALL_OPACITY * near);
                     GL20C.glUniform4f(WALL.u(10), depthA, depthB, half ? 0.25f * scene.width() : 0.5f * scene.width(),
                             half ? 0.25f * scene.height() : 0.5f * scene.height());
@@ -375,24 +301,16 @@ public final class SandstormPass {
                 }
                 if (veil) {
                     beginPart("stratos_sand_haze");
-                    GlCalls.useProgram(VEIL.id());
-                    if (veilSet != VEIL.id()) {
-                        veilSet = VEIL.id();
-                        GL20C.glUniform1i(VEIL.u(COMMON + 1), PostUnits.unit(UNIT_DEPTH));
-                    }
-                    common(VEIL, camera, seconds, half);
-                    GL20C.glUniformMatrix4fv(VEIL.u(COMMON), false, GlScratch.mat4(ctx.invViewProjection()));
-                    GL20C.glUniform4f(VEIL.u(COMMON + 2), depthA, depthB, 0f, 0f);
-                    GL20C.glUniform4f(VEIL.u(COMMON + 3), COLOR[0], COLOR[1], COLOR[2], cover);
-                    GL20C.glUniform4f(VEIL.u(COMMON + 4), 0.012f + 0.02f * here, 0f, 0f, 0f);
-                    GlCalls.drawArrays(GL11C.GL_TRIANGLES, 0, 3);
+                    SoftLayer.haze(ctx, STORM, half, depthA, depthB, COLOR[0], COLOR[1], COLOR[2], cover, 0.012f + 0.02f * here);
                     endPart("stratos_sand_haze");
                 }
                 if (half && RenderTargets.bindColorOnly(scene)) {
-                    spread(depthA, depthB);
+                    beginPart("stratos_sand_spread");
+                    SoftLayer.spread(depthA, depthB);
+                    endPart("stratos_sand_spread");
                 }
                 if (half) {
-                    blendOver();
+                    SoftLayer.blendOver();
                 }
                 // Not bound while the grains draw into the framebuffer it belongs to.
                 bind(UNIT_DEPTH, 0);
@@ -407,7 +325,7 @@ public final class SandstormPass {
                     GL20C.glUniform1i(GRAIN.u(7), PostUnits.unit(UNIT_COLUMN));
                     GL20C.glUniform1i(GRAIN.u(8), PostUnits.unit(UNIT_MAP));
                 }
-                common(GRAIN, camera, seconds, false);
+                SoftLayer.common(GRAIN, STORM, false);
                 places(GRAIN, ctx, camera, storm, layers, 0.7f * Math.min(1f, 0.4f + near));
                 GlCalls.drawArraysInstanced(GL11C.GL_TRIANGLE_STRIP, 0, 4, grains);
                 endPart("stratos_sand_grains");
@@ -437,26 +355,6 @@ public final class SandstormPass {
         }
     }
 
-    private static void blendOver() {
-        GL14C.glBlendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
-    }
-
-    /** Lays {@link #LOW} over the scene, whose color-only framebuffer is bound. */
-    private static void spread(float depthA, float depthB) {
-        beginPart("stratos_sand_spread");
-        GL14C.glBlendFuncSeparate(GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
-        bind(UNIT_LOW, LOW.texture());
-        GlCalls.useProgram(SPREAD.id());
-        if (spreadSet != SPREAD.id()) {
-            spreadSet = SPREAD.id();
-            GL20C.glUniform1i(SPREAD.u(0), PostUnits.unit(UNIT_LOW));
-            GL20C.glUniform1i(SPREAD.u(1), PostUnits.unit(UNIT_DEPTH));
-        }
-        GL20C.glUniform2f(SPREAD.u(2), depthA, depthB);
-        GlCalls.drawArrays(GL11C.GL_TRIANGLES, 0, 3);
-        bind(UNIT_LOW, 0);
-        endPart("stratos_sand_spread");
-    }
 
     /**
      * Binds the scene's framebuffer with its depth buffer for testing only. The depth function goes through
@@ -475,15 +373,7 @@ public final class SandstormPass {
         GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
     }
 
-    private static void common(PostProgram program, Vec3 camera, float seconds, boolean half) {
-        GL20C.glUniform4f(program.u(0), (float) SandMotion.wrap(camera.x, SandMotion.WALL_TILE), (float) camera.y,
-                (float) SandMotion.wrap(camera.z, SandMotion.WALL_TILE), seconds);
-        GL20C.glUniform4f(program.u(1), windX, windZ, ColumnField.ready() ? 1f : 0f, half ? 2f : 1f);
-        GL20C.glUniform4f(program.u(2), (float) phase, (float) (1.0 / SandMotion.BAND_SPACING), bandStrength(),
-                SandSignal.fogShare(AtmosClient.frame()));
-    }
-
-    /** The uniforms of the grains and the walls after {@link #common}. */
+    /** The uniforms of the grains and the walls after {@link SoftLayer#common}. */
     private static void places(PostProgram program, PostPasses.Context ctx, Vec3 camera, boolean storm,
                                StratosClient.SandLayers layers, float opacity) {
         Matrix4f m = ctx.viewProjection();
@@ -505,10 +395,8 @@ public final class SandstormPass {
     static void release() {
         GRAIN.release();
         WALL.release();
-        VEIL.release();
-        SPREAD.release();
-        LOW.release();
-        grainSet = wallSet = veilSet = spreadSet = 0;
+        SoftLayer.release();
+        grainSet = wallSet = 0;
         if (vao != 0) {
             GpuResources.deleteVertexArray(vao);
             vao = 0;

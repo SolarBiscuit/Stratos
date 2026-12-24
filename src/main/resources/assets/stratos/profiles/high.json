@@ -1,5 +1,6 @@
 {
   "rain.density": 1.25,
+  "snow.quality": "HIGH",
   "sand.density": 1.25,
   "sand.layers": "WALLS"
 }

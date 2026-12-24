@@ -13,6 +13,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -21,14 +22,17 @@ import net.minecraftforge.event.level.ChunkEvent;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
-import org.lwjgl.opengl.GL30C;
 
 import java.nio.ByteBuffer;
 
 /**
  * What falls in each column around the camera (0.7.0, D0): nothing, rain, snow, sand, red sand or dust, 256 blocks across in
- * texels of 4 blocks, as a 64x64 R8 texture for the rain and sand shaders and as a copy for the CPU. Before, one biome (the
+ * texels of 4 blocks, as a 64x64 texture for the rain, snow and sand shaders and as a copy for the CPU. Before, one biome (the
  * camera's) decided for everything in view, so rain and sand stopped at once at a desert's edge.
+ * <p>
+ * 0.8.0: each texel also holds its <b>snow line</b>, the height where rain turns to snow (vanilla's temperature falls with
+ * height), and the light of lamps near its ground, so RGBA8 instead of R8. Rain and snow read the line drop by drop, with 4
+ * blocks of sleet between: a mountain is white above it and rainy below, whatever the camera's height.
  * <ul>
  *   <li><b>Reading a texel</b> follows vanilla's rule for its weather columns: the biome, and the precipitation at the lower
  *   end of the drawn column. {@link SandRule} says what blows where nothing falls. Columns of chunks that are not loaded
@@ -50,15 +54,23 @@ public final class PrecipitationMap {
     /** The refreshed square around the camera: 5 texels each way, 20 blocks. */
     private static final int NEAR = 5;
     private static final int NEAR_SIDE = 2 * NEAR + 1;
-    private static final int BYTES = PrecipitationGrid.N * PrecipitationGrid.N;
+    private static final int TEXELS = PrecipitationGrid.N * PrecipitationGrid.N;
+    private static final int BYTES = 4 * TEXELS;
+    /** Temperature is the same below here (vanilla: up to 80), so this is the lowest height asked. */
+    private static final int WARMEST = 64;
+    /** Lamps light flakes up to this far above the ground they stand on. */
+    private static final int LAMP_REACH = 4;
     /** After this many frames without an update everything is read again (chunks and heights changed meanwhile). */
     private static final int STALE_FRAMES = 40;
 
     private static final PrecipitationGrid GRID = new PrecipitationGrid();
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+    private static final Cold COLD = new Cold();
     private static int texture;
     private static ByteBuffer staging;
     private static long updated = Long.MIN_VALUE / 2;
+    /** The world's lowest height, from which snow lines count. */
+    private static int floor;
     private static double refreshDue;
     private static int nearCursor;
     private static int farCursor;
@@ -92,44 +104,64 @@ public final class PrecipitationMap {
         }
         boolean stale = frame - updated > STALE_FRAMES;
         updated = frame;
+        floor = level.getMinBuildHeight();
         GRID.moveTo(PrecipitationGrid.texel(camera.x), PrecipitationGrid.texel(camera.z));
         if (stale) {
             GRID.enqueueAll();
         }
         int eye = Mth.floor(camera.y);
         int radius = Minecraft.useFancyGraphics() ? 10 : 5;
-        int budget = GRID.waiting() > BYTES / 4 ? FILL : STEP;
+        int budget = GRID.waiting() > TEXELS / 4 ? FILL : STEP;
         for (int slot; budget > 0 && (slot = GRID.poll()) >= 0; budget--) {
-            GRID.set(slot, read(level, GRID.texelX(slot), GRID.texelZ(slot), eye, radius));
+            read(level, slot, eye, radius);
         }
         refreshDue = Math.min(refreshDue + dt * REFRESH_PER_SECOND, STEP);
         for (; refreshDue >= 2.0; refreshDue -= 2.0) {
             nearCursor = (nearCursor + 1) % (NEAR_SIDE * NEAR_SIDE);
             int slot = PrecipitationGrid.slot(GRID.centerX() - NEAR + nearCursor % NEAR_SIDE,
                     GRID.centerZ() - NEAR + nearCursor / NEAR_SIDE);
-            GRID.set(slot, read(level, GRID.texelX(slot), GRID.texelZ(slot), eye, radius));
-            farCursor = (farCursor + 1) % BYTES;
-            GRID.set(farCursor, read(level, GRID.texelX(farCursor), GRID.texelZ(farCursor), eye, radius));
+            read(level, slot, eye, radius);
+            farCursor = (farCursor + 1) % TEXELS;
+            read(level, farCursor, eye, radius);
         }
         upload();
     }
 
-    private static byte read(ClientLevel level, int tx, int tz, int eye, int radius) {
-        int x = tx * PrecipitationGrid.TEXEL + PrecipitationGrid.TEXEL / 2;
-        int z = tz * PrecipitationGrid.TEXEL + PrecipitationGrid.TEXEL / 2;
+    private static void read(ClientLevel level, int slot, int eye, int radius) {
+        int x = GRID.texelX(slot) * PrecipitationGrid.TEXEL + PrecipitationGrid.TEXEL / 2;
+        int z = GRID.texelZ(slot) * PrecipitationGrid.TEXEL + PrecipitationGrid.TEXEL / 2;
         // Not level.hasChunk: the client's always says yes, and a missing chunk answers as plains.
         if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
-            return PrecipitationGrid.UNKNOWN;
+            GRID.set(slot, PrecipitationGrid.UNKNOWN);
+            return;
         }
         int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
         // From inside a cave the column above counts, not the cave's own biome.
         Holder<Biome> biome = level.getBiome(POS.set(x, Math.max(eye, ground), z));
         Biome.Precipitation falls = biome.value().getPrecipitationAt(POS.set(x, Math.max(eye - radius, ground), z));
-        return switch (falls) {
-            case RAIN -> PrecipitationGrid.RAIN;
-            case SNOW -> PrecipitationGrid.SNOW;
-            case NONE -> of(SandRule.kindOf(biome, falls));
-        };
+        if (falls == Biome.Precipitation.NONE) {
+            GRID.set(slot, of(SandRule.kindOf(biome, falls)));
+            return;
+        }
+        COLD.biome = biome.value();
+        COLD.x = x;
+        COLD.z = z;
+        int low = Math.max(WARMEST, floor);
+        int line = PrecipitationGrid.findLine(COLD, low, Math.max(level.getMaxBuildHeight(), low + 1), floor);
+        int light = level.getBrightness(LightLayer.BLOCK, POS.set(x, Mth.clamp(eye, ground, ground + LAMP_REACH), z));
+        GRID.set(slot, falls == Biome.Precipitation.SNOW ? PrecipitationGrid.SNOW : PrecipitationGrid.RAIN, line, light);
+    }
+
+    /** Whether it snows at a height of one column, by vanilla's rule. One object for all columns: nothing is allocated. */
+    private static final class Cold implements java.util.function.IntPredicate {
+        Biome biome;
+        int x;
+        int z;
+
+        @Override
+        public boolean test(int y) {
+            return biome.getPrecipitationAt(POS.set(x, y, z)) == Biome.Precipitation.SNOW;
+        }
     }
 
     static byte of(SandRule.Kind kind) {
@@ -164,13 +196,32 @@ public final class PrecipitationMap {
         return GRID.anySand();
     }
 
-    /** Whether vanilla could draw snow within {@code reach} blocks. Columns not read yet count as snow. */
-    static boolean snowWithin(Vec3 camera, double reach) {
+    /** Whether vanilla could draw snow within {@code reach} blocks (one kind a column). Columns not read yet count as snow. */
+    static boolean vanillaSnowWithin(Vec3 camera, double reach) {
         return GRID.within(camera.x, camera.z, reach, PrecipitationGrid.SNOW, true);
     }
 
-    static boolean rainWithin(Vec3 camera, double reach) {
+    static boolean vanillaRainWithin(Vec3 camera, double reach) {
         return GRID.within(camera.x, camera.z, reach, PrecipitationGrid.RAIN, false);
+    }
+
+    /** 0.8.0: whether snow falls within {@code reach} blocks and {@code height} blocks above or below the camera. */
+    static boolean snowWithin(Vec3 camera, double reach, double height) {
+        return GRID.fallsWithin(camera.x, camera.z, reach, true, camera.y - height, camera.y + height + 2.0, floor, false);
+    }
+
+    static boolean rainWithin(Vec3 camera, double reach, double height) {
+        return GRID.fallsWithin(camera.x, camera.z, reach, false, camera.y - height - 2.0, camera.y + height, floor, false);
+    }
+
+    /** 0.8.0: how much of what falls at the camera is snow, 0 to 1. */
+    static float snowAt(Vec3 camera) {
+        return GRID.snowShare(PrecipitationGrid.texel(camera.x), PrecipitationGrid.texel(camera.z), camera.y, floor);
+    }
+
+    /** {@code u_MapAt.w}. */
+    static float floorY() {
+        return floor;
     }
 
     static int texture() {
@@ -198,8 +249,8 @@ public final class PrecipitationMap {
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, made);
             Uploads.begin(1);
             try {
-                GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_R8, PrecipitationGrid.N, PrecipitationGrid.N, 0,
-                        GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, buffer);
+                GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, PrecipitationGrid.N, PrecipitationGrid.N, 0,
+                        GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, buffer);
             } finally {
                 Uploads.end();
             }
@@ -230,7 +281,7 @@ public final class PrecipitationMap {
             return;
         }
         int n = PrecipitationGrid.N;
-        // 0.7.3: one upload from the first changed row to the last, at most 4 KB (it was one for each row, up to eight).
+        // 0.7.3: one upload from the first changed row to the last, at most 16 KB (it was one for each row, up to eight).
         int first = Long.numberOfTrailingZeros(rows);
         int count = 64 - Long.numberOfLeadingZeros(rows) - first;
         int unit = AtmosGl.getInteger(GL13C.GL_ACTIVE_TEXTURE);
@@ -239,8 +290,9 @@ public final class PrecipitationMap {
         Uploads.begin(1);
         try {
             staging.clear();
-            staging.put(GRID.raw(), first * n, count * n).flip();
-            GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, first, n, count, GL11C.GL_RED, GL11C.GL_UNSIGNED_BYTE, staging);
+            GRID.write(staging, first, count);
+            staging.flip();
+            GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, first, n, count, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, staging);
         } finally {
             Uploads.end();
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
@@ -259,6 +311,7 @@ public final class PrecipitationMap {
             staging = null;
         }
         GRID.clear();
+        COLD.biome = null;
         updated = Long.MIN_VALUE / 2;
         refreshDue = 0.0;
     }
@@ -266,8 +319,10 @@ public final class PrecipitationMap {
     /** The lookup, for vertex shaders that include the lib's header. */
     static final String GLSL = """
             uniform sampler2D u_Map;
-            uniform vec4 u_MapAt;  // xy: the map's center relative to the camera (blocks), z: 1 = there is a map
+            uniform vec4 u_MapAt;  // xy: the map's center relative to the camera (blocks), z: 1 = there is a map,
+                                   // w: the world's floor, from which snow lines count
             #define FALLS_RAIN 2
+            #define FALLS_SNOW 3
             #define FALLS_SAND 4
             #define FALLS_RED_SAND 5
             #define FALLS_DUST 6
@@ -279,6 +334,30 @@ public final class PrecipitationMap {
                 }
                 ivec2 t = ivec2(floor((rel + atmos_CameraPos.xz) * 0.25)) & ivec2(63);
                 return int(texelFetch(u_Map, t, 0).r * 255.0 + 0.5);
+            }
+            // 0.8.0: how much of what falls at a camera-relative place, at a world height, is snow: 0 to 1 over the 4 blocks of
+            // sleet around the column's snow line; -1 where neither rain nor snow falls (PrecipitationGrid.share).
+            float stratos_snowShare(vec2 rel, float y) {
+                vec2 off = abs(rel - u_MapAt.xy);
+                if (u_MapAt.z < 0.5 || !(max(off.x, off.y) < 120.0)) {
+                    return -1.0;
+                }
+                vec4 t = floor(texelFetch(u_Map, ivec2(floor((rel + atmos_CameraPos.xz) * 0.25)) & ivec2(63), 0) * 255.0 + 0.5);
+                if (t.r != 2.0 && t.r != 3.0) {
+                    return -1.0;
+                }
+                return t.g < 0.5 ? 1.0 : t.g > 254.5 ? 0.0 : clamp((y - (u_MapAt.w + t.g * 2.0) + 2.0) * 0.25, 0.0, 1.0);
+            }
+            // 0.8.0: the light of lamps near the ground at a camera-relative place, 0 to 1, smooth between the texels.
+            float stratos_lampLight(vec2 rel) {
+                vec2 at = (rel + atmos_CameraPos.xz) * 0.25 - 0.5;
+                vec2 i = floor(at);
+                vec2 f = at - i;
+                ivec2 a = ivec2(i) & ivec2(63);
+                ivec2 b = (ivec2(i) + 1) & ivec2(63);
+                float l = mix(mix(texelFetch(u_Map, a, 0).b, texelFetch(u_Map, ivec2(b.x, a.y), 0).b, f.x),
+                        mix(texelFetch(u_Map, ivec2(a.x, b.y), 0).b, texelFetch(u_Map, b, 0).b, f.x), f.y);
+                return l * (255.0 / 15.0);
             }
             """;
 }

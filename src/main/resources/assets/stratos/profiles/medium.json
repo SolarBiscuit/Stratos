@@ -1,5 +1,6 @@
 {
   "rain.density": 1.0,
+  "snow.quality": "MEDIUM",
   "sand.density": 1.0,
   "sand.layers": "GRIT"
 }

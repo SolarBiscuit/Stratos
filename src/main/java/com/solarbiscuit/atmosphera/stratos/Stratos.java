@@ -19,7 +19,8 @@ import org.slf4j.LoggerFactory;
  *   vanilla's own weather timers. It is stated to AtmospheraLib's Weather service, which sends it to the clients, so
  *   Atmosphera's fog, Gale's wind, Torrente's rain rings and Stratos's rain all follow the same weather. The singleplayer
  *   world's integrated server runs the same code.</li>
- *   <li><b>Client</b> (0.2.0 "Fall"): a GPU rain renderer in place of vanilla's rain streaks.</li>
+ *   <li><b>Client</b> (0.2.0 "Fall"): a GPU rain renderer in place of vanilla's rain streaks; sandstorms (0.7.0) and snow
+ *   (0.8.0) beside it.</li>
  * </ul>
  * Optional on both sides. Gameplay stays vanilla: crops, fire, mob spawning and "is it raining" follow vanilla's
  * weather; Stratos's kinds are what you see and feel (fog, wind, rain).

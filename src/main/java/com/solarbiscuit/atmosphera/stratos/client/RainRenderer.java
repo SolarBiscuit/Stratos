@@ -52,10 +52,11 @@ import org.lwjgl.opengl.GL20C;
  * </ul>
  * Sandstorms were drawn here until 0.7.0; they have a pass of their own ({@link SandstormPass}).
  * <p>
- * Vanilla still draws snow, and its rain where Stratos does not. 0.5.4: while nothing is left for vanilla to draw near by,
- * its whole weather loop is skipped ({@link #ownsAllPrecipitation}); near snow only its rain columns are
- * ({@link #replacesVanilla}). Splash particles and sounds stay vanilla's ({@code tickRain}), so particle mods see the same
- * particles as without Stratos. Off under a shaderpack (the feature defers).
+ * Vanilla still draws its rain where Stratos does not. 0.5.4: while nothing is left for vanilla to draw near by,
+ * its whole weather loop is skipped ({@link #ownsAllPrecipitation}); otherwise only its rain columns are
+ * ({@link #replacesVanilla}). 0.8.0: snow is Stratos's too ({@link SnowPass}), and each streak ends its fall at the column's
+ * snow line, thinning out over 4 blocks of sleet. Splash particles and sounds stay vanilla's ({@code tickRain}), so particle
+ * mods see the same particles as without Stratos. Off under a shaderpack (the feature defers).
  */
 public final class RainRenderer {
     private static final ResourceLocation RAIN = new ResourceLocation("textures/environment/rain.png");
@@ -85,6 +86,8 @@ public final class RainRenderer {
 
     /** Blocks around the camera in which streaks are drawn (they fade out from 18 to 24), with room for their slant. */
     private static final double REACH = 26.0;
+    /** Blocks above and below the eye in which they fall. */
+    private static final double HEIGHT = 22.0;
     /** Blocks around the camera asked about before vanilla's loop is skipped: it reaches 10, the rest is margin. */
     private static final double VANILLA_REACH = 20.0;
     private static Class<?> effectsClass;
@@ -118,7 +121,7 @@ public final class RainRenderer {
     /**
      * 0.5.4: whether vanilla's whole {@code renderSnowAndRain} can be skipped, because nothing is left for it to draw.
      * 0.7.0 (AP-S4): decided by {@link PrecipitationMap}, so a sandstorm with no rain or snow in reach skips it too. Not
-     * while snow falls (or could: columns not read yet) within 20 blocks, while rain does that Stratos does not draw,
+     * while snow falls (or could: columns not read yet) or rain within 20 blocks that Stratos does not draw,
      * while the dimension draws its own weather (Forge's {@code renderSnowAndRain} hook), or below sea level with Hybrid
      * Aquatic (its marine snow hooks the same method). Skipping saves vanilla's 441 biome and height reads and as many
      * random-generator allocations a frame. Render thread.
@@ -133,8 +136,8 @@ public final class RainRenderer {
             return false;
         }
         Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
-        if (PrecipitationMap.snowWithin(camera, VANILLA_REACH)
-                || PrecipitationMap.rainWithin(camera, VANILLA_REACH) && !replacesVanilla()) {
+        if (!SnowPass.replacesVanilla() && PrecipitationMap.vanillaSnowWithin(camera, VANILLA_REACH)
+                || !replacesVanilla() && PrecipitationMap.vanillaRainWithin(camera, VANILLA_REACH)) {
             return false;
         }
         if (hybridAquatic && camera.y < level.getSeaLevel()) {
@@ -174,9 +177,13 @@ public final class RainRenderer {
         }
         Vec3 camera = ctx.camera();
         PrecipitationMap.update(level, camera, Math.min(0.25, Math.max(0.0, AtmosClock.deltaSeconds())));
-        if (!PrecipitationMap.rainWithin(camera, REACH)
-                || CameraFluid.get(mc.gameRenderer.getMainCamera()) != FogType.NONE) {
-            // Snow, sand or nothing here: not this pass's.
+        if (CameraFluid.get(mc.gameRenderer.getMainCamera()) != FogType.NONE) {
+            return;
+        }
+        if (!PrecipitationMap.rainWithin(camera, REACH, HEIGHT)) {
+            // Snow, sand or nothing here: not this pass's. 0.8.0: on a mountain vanilla decides for whole columns by their
+            // lower end, so it can hold rain here that would fall as snow or stay below the ground: left out as well.
+            rainFrame = AtmosClient.frame();
             return;
         }
         Weather.current(level, partial, WEATHER);
@@ -261,7 +268,7 @@ public final class RainRenderer {
             GL20C.glUniform4f(PROGRAM.u(6), fog[0] * daylight, fog[1] * daylight, fog[2] * daylight, dark);
             GL20C.glUniform4f(PROGRAM.u(7), lenK, widthK, speedK, 0f);
             GL20C.glUniform4f(PROGRAM.u(8), PrecipitationMap.atX(camera), PrecipitationMap.atZ(camera),
-                    PrecipitationMap.texture() != 0 ? 1f : 0f, 0f);
+                    PrecipitationMap.texture() != 0 ? 1f : 0f, PrecipitationMap.floorY());
             org.joml.Matrix4f m = ctx.viewProjection();
             GL20C.glUniform2f(PROGRAM.u(9), SandstormPass.rowLength(m.m00(), m.m10(), m.m20()),
                     SandstormPass.rowLength(m.m01(), m.m11(), m.m21()));
@@ -440,7 +447,9 @@ public final class RainRenderer {
                     return;
                 }
                 vec2 shift = (vec2(rain_unit(rain_hash(h + 5u)), rain_unit(rain_hash(h + 6u))) - 0.5) * 3.0;
-                if (stratos_falls(base.xz + shift) != FALLS_RAIN) {
+                // 0.8.0: above the column's snow line it falls as snow (SnowPass), with the two mixed around it.
+                float snow = stratos_snowShare(base.xz + shift, u_Cam.y + y);
+                if (snow < 0.0 || rain_unit(rain_hash(h + 7u)) < snow) {
                     return;
                 }
                 vec3 hw = side * (0.5 * width), fl = fall * len;

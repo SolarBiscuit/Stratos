@@ -18,6 +18,7 @@ public final class StratosServerConfig {
     public static ForgeConfigSpec.DoubleValue heavyRain;
     public static ForgeConfigSpec.DoubleValue contrast;
     public static ForgeConfigSpec.BooleanValue sandstormEffects;
+    public static ForgeConfigSpec.BooleanValue blizzardEffects;
     private static ForgeConfigSpec spec;
     /** 0.4.4: kept from Forge's load event, so {@code /stratos reload} can re-read the file itself. */
     private static volatile ModConfig config;
@@ -40,6 +41,9 @@ public final class StratosServerConfig {
         sandstormEffects = b.comment("0.4.0: in a sandstorm (a rain spell over a dry sandy biome), walking into the wind is "
                 + "up to 12% slower and hostile mobs within 64 blocks of the player lose up to 40% of their follow range. "
                 + "Dust storms (savannas) do half of it. Off: sandstorms are only seen.").define("sandstorm_effects", true);
+        blizzardEffects = b.comment("0.8.0: in a blizzard (a thunderstorm where it snows), walking into the wind is up to 12% "
+                + "slower, in heavy snow up to 6%. Mobs are not changed and nothing does damage. Off: blizzards are only seen.")
+                .define("blizzard_effects", false);
         b.pop();
         spec = b.build();
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, spec,
