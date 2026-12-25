@@ -54,6 +54,7 @@ public final class StratosClient {
     public static void init() {
         AtmosConfig config = AtmosConfig.create(Stratos.MOD_ID, "Stratos");
         config.section("rain", "Rain", "Rain: Stratos draws the rain on the GPU in place of vanilla's streaks.");
+        config.cost("0.005 to 0.03 ms of GPU time while it rains, nothing in dry weather.");
         rain = config.featureSwitch("enabled", true, "Stratos rain",
                 "Rain falls as fine streaks drawn on the graphics card, as heavy as the weather is (drizzle to "
                         + "downpour), slanted by the wind and stopped by roofs. Off under a shaderpack (it draws its own).");
@@ -62,12 +63,13 @@ public final class StratosClient {
         opacity = config.percent("opacity", 1.0, 0.25, 2.0, ChangeTier.LIVE, "Rain opacity", "How visible each streak is.");
         config.fileOnly(true);
         hardwareDepth = config.toggle("hardware_depth", true, ChangeTier.LIVE, "Hardware depth test",
-                "Let the graphics card hide rain behind blocks before it is shaded. Off: each pixel looks the depth up, as "
-                        + "before 0.7.0. The picture is the same.");
+                "Let the graphics card hide rain behind blocks before it is shaded. Off: each pixel looks the depth up, which "
+                        + "costs more. The picture is the same.");
         config.fileOnly(false);
         snowOptions(config);
         // 0.7.0 (D9): sandstorms have a switch and options of their own; they followed the rain's before.
         config.section("sand", "Sandstorms", "Sandstorms: a rain spell over a desert or badlands blows sand, over a savanna or wasteland dust.");
+        config.cost("about 0.06 ms of GPU time in a full storm, nothing otherwise.");
         sand = config.featureSwitch("enabled", true, "Sandstorms",
                 "While it rains elsewhere, sand blows through deserts and badlands, and dust through savannas and wastelands: "
                         + "grains, a haze, gust fronts and walls of dust in the distance. Off under a shaderpack.");
@@ -76,8 +78,9 @@ public final class StratosClient {
         sandSpeed = config.percent("speed", 1.0, 0.25, 2.0, ChangeTier.LIVE, "Sand speed",
                 "How fast the grains and the gust fronts move. The wind only sets their direction.");
         sandLayers = config.choice("layers", SandLayers.GRIT, ChangeTier.LIVE, "Sand layers",
-                "Grains: drifting grains only. Grit: also short streaks close by and sand hopping over the ground. Walls: also "
-                        + "walls of dust in the distance.");
+                "What a sandstorm is made of; each step adds to the one before.",
+                "drifting grains only.", "also short streaks close by and sand hopping over the ground.",
+                "also walls of dust in the distance.");
         sandHaze = config.percent("haze", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Sandstorm haze",
                 "How thick the tan haze of a sandstorm is (0% turns it off). Atmosphera's own sandstorm fog is not changed.");
         config.fileOnly(true);
@@ -132,16 +135,20 @@ public final class StratosClient {
     /** 0.8.0 (SR-11 and "Snow"): the snow's section. The quality is the presets'; the look is the player's. */
     private static void snowOptions(AtmosConfig config) {
         config.section("snow", "Snow", "Snow: Stratos draws the snow on the GPU in place of vanilla's, from flurries to blizzards.");
+        config.cost("0.06 to 0.10 ms of GPU time in a full blizzard on a GeForce RTX 2080 Ti, less in light snow, nothing in dry weather.");
         snow = config.featureSwitch("enabled", true, "Stratos snow",
                 "Snow falls as single flakes, as heavy as the weather is (flurries to blizzards), carried by the wind and stopped by "
                         + "roofs. On mountains rain turns to sleet and then to snow with height. Off: the game's own snow, also "
                         + "under a shaderpack.");
+        config.cost("grows with the number of flakes; see \"Stratos snow\" for a blizzard's.");
         snowQuality = config.choice("quality", SnowStyle.Quality.MEDIUM, ChangeTier.LIVE, "Snow quality",
-                "Low: 6,000 flakes in a blizzard. Medium: 14,000, with eddies in the gusts and light from lamps. High: 24,000, also in "
-                        + "the distance, and veils of snow in a blizzard.");
+                "How many flakes fall in a blizzard and what else is drawn.",
+                "6,000 flakes.", "14,000 flakes, with eddies in the gusts and light from lamps.",
+                "24,000 flakes, also in the distance, and veils of snow in a blizzard.");
         snowStyle = config.choice("style", SnowStyle.STRATOS, ChangeTier.LIVE, "Snow style",
-                "Stratos: soft, natural flakes in mixed sizes. Pixel: hard-edged flakes from the resource pack's snow. Crystal: "
-                        + "six-armed flakes that turn and glint. Storybook: few, big and fluffy. Powder: very many, very fine.");
+                "How the flakes look.",
+                "soft, natural flakes in mixed sizes.", "hard-edged flakes from the resource pack's snow.",
+                "six-armed flakes that turn and glint.", "few, big and fluffy.", "very many, very fine.");
         snowDensity = config.percent("density", 1.0, 0.25, 2.0, ChangeTier.LIVE, "Snow amount",
                 "How many flakes fall (lower costs less).");
         snowSize = config.percent("size", 1.0, 0.5, 2.0, ChangeTier.LIVE, "Flake size", "How thick the flakes are.");

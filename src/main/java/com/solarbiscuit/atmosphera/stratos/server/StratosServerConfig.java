@@ -1,6 +1,7 @@
 package com.solarbiscuit.atmosphera.stratos.server;
 
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
+import com.solarbiscuit.atmosphera.lib.options.TomlComments;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.config.ModConfig;
@@ -28,22 +29,26 @@ public final class StratosServerConfig {
 
     public static void register() {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
-        b.comment("Stratos's weather model (server side; in singleplayer, the world's own server).").push("weather");
-        model = b.comment("Decide a kind and intensity for each rain spell and send them to clients. Off: clients "
-                + "fall back to vanilla's rain and thunder levels.").define("model", true);
-        drizzle = b.comment("Share of rain spells that are drizzle (the rest is split as below; rain takes what is left).")
+        b.comment(TomlComments.section("Which weather comes, decided by the server (in singleplayer, the world's own server). Rain that "
+                + "is not drizzle, light or heavy by the shares below is ordinary rain.")).push("weather");
+        model = b.comment(text("Weather model (server)", "Decide a kind and intensity for each rain spell and send them to the "
+                + "players. Off: their games fall back to vanilla's rain and thunder levels.").plain(true).lines()).define("model", true);
+        drizzle = b.comment(text("Drizzle share", "Share of rain spells that are drizzle.").percent(0.2).lines())
                 .defineInRange("drizzle_share", 0.2, 0.0, 1.0);
-        lightRain = b.comment("Share of rain spells that are light rain.").defineInRange("light_rain_share", 0.3, 0.0, 1.0);
-        heavyRain = b.comment("Share of rain spells that are heavy rain. Thunder is always a storm.")
-                .defineInRange("heavy_rain_share", 0.15, 0.0, 1.0);
-        contrast = b.comment("How patchy the rain is: 0 the same everywhere, 1 heavy and light cells side by side "
-                + "(about a kilometre across, drifting with the spell).").defineInRange("regional_contrast", 0.35, 0.0, 1.0);
-        sandstormEffects = b.comment("0.4.0: in a sandstorm (a rain spell over a dry sandy biome), walking into the wind is "
-                + "up to 12% slower and hostile mobs within 64 blocks of the player lose up to 40% of their follow range. "
-                + "Dust storms (savannas) do half of it. Off: sandstorms are only seen.").define("sandstorm_effects", true);
-        blizzardEffects = b.comment("0.8.0: in a blizzard (a thunderstorm where it snows), walking into the wind is up to 12% "
-                + "slower, in heavy snow up to 6%. Mobs are not changed and nothing does damage. Off: blizzards are only seen.")
-                .define("blizzard_effects", false);
+        lightRain = b.comment(text("Light rain share", "Share of rain spells that are light rain.").percent(0.3).lines())
+                .defineInRange("light_rain_share", 0.3, 0.0, 1.0);
+        heavyRain = b.comment(text("Heavy rain share", "Share of rain spells that are heavy rain. Thunder is always a storm.")
+                .percent(0.15).lines()).defineInRange("heavy_rain_share", 0.15, 0.0, 1.0);
+        contrast = b.comment(text("Regional contrast", "How patchy the rain is: 0 the same everywhere, 1 heavy and light cells side "
+                + "by side (about a thousand blocks across, drifting with the spell).").percent(0.35).lines())
+                .defineInRange("regional_contrast", 0.35, 0.0, 1.0);
+        sandstormEffects = b.comment(text("Sandstorm effects (server)", "In a sandstorm (a rain spell over a dry sandy biome), walking "
+                + "into the wind is up to 12% slower and hostile mobs within 64 blocks of the player lose up to 40% of their follow "
+                + "range. Dust storms (savannas) do half of it. Off: sandstorms are only seen.").plain(true).lines())
+                .define("sandstorm_effects", true);
+        blizzardEffects = b.comment(text("Blizzard effects (server)", "In a blizzard (a thunderstorm where it snows), walking into the "
+                + "wind is up to 12% slower, in heavy snow up to 6%. Mobs are not changed and nothing does damage. Off: blizzards are "
+                + "only seen.").plain(false).lines()).define("blizzard_effects", false);
         b.pop();
         spec = b.build();
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, spec,
@@ -53,6 +58,12 @@ public final class StratosServerConfig {
                 config = e.getConfig();
             }
         });
+    }
+
+    /** 0.8.3: the parts every comment of this file has; the option's kind adds the default. */
+    private static TomlComments text(String name, String about) {
+        return TomlComments.of(name).inGame("Stratos > World (server)").about(about)
+                .applies("Applies when the world or the server starts, or with /stratos reload.");
     }
 
     /**
