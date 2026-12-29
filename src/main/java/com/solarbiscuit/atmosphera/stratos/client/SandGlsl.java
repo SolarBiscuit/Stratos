@@ -316,18 +316,22 @@ final class SandGlsl {
             }
             """;
 
-    /** Value noise for the folds of walls and veils. */
+    /**
+     * Value noise for the folds of walls and veils. 0.8.4: own hash, and the four corners of a cell share its products: the next cell's is one
+     * constant more. Changing it: tools/common/hash (how random, how fast).
+     */
     static final String WALL_NOISE = """
-            float wall_hash(vec2 c) {
-                uvec2 q = uvec2(ivec2(c)) * uvec2(1597334673u, 3812015801u);
-                return float(((q.x ^ q.y) * 1597334673u) >> 8u) / 16777216.0;
-            }
             float wall_noise(vec2 p) {
                 vec2 i = floor(p);
                 vec2 f = p - i;
                 f = f * f * (3.0 - 2.0 * f);
-                return mix(mix(wall_hash(i), wall_hash(i + vec2(1.0, 0.0)), f.x),
-                        mix(wall_hash(i + vec2(0.0, 1.0)), wall_hash(i + vec2(1.0, 1.0)), f.x), f.y);
+                uvec2 a = uvec2(ivec2(i)) * uvec2(0xb5d22443u, 0x9074fd09u);
+                uvec2 b = a + uvec2(0xb5d22443u, 0x9074fd09u);
+                uvec4 n = uvec4(a.x, b.x, a.x, b.x) ^ uvec4(a.y, a.y, b.y, b.y);
+                n *= n + 0xefa75a07u;
+                vec4 v = vec4(n >> 8u) / 16777216.0;
+                v.xy = mix(v.xz, v.yw, f.x);
+                return mix(v.x, v.y, f.y);
             }
             """;
 

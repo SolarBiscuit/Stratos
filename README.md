@@ -61,5 +61,7 @@ Named Vapora until 2026-11-12 (0.2.2 and older); the earlier Stratos (0.10.0 and
 - [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.19.3** or newer
 
 ## License
-All Rights Reserved (see [`LICENSE`](LICENSE)): the source is published to be read; unmodified jars may be included in
-modpacks with credit.
+**LGPL-3.0-only.** Copyright (C) 2026 SolarBiscuit. You may use, change and share it, also in modpacks. If you distribute a changed
+version, its source has to stay open under the same license, with credit to SolarBiscuit and a link to this page. See
+[`LICENSE`](LICENSE), [`LICENSE.GPL-3.0`](LICENSE.GPL-3.0) and [`NOTICE`](NOTICE). AtmospheraLib, which Stratos needs, is a separate
+mod under GPL-3.0-only.

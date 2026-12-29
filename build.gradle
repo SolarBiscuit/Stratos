@@ -83,6 +83,12 @@ tasks.named('jar', Jar).configure {
     from('LICENSE') {
         rename { "LICENSE_${mod_id}" }
     }
+    from('LICENSE.GPL-3.0') {
+        rename { "LICENSE.GPL-3.0_${mod_id}" }
+    }
+    from('NOTICE') {
+        rename { "NOTICE_${mod_id}" }
+    }
     manifest {
         attributes([
                 'Specification-Title'     : mod_id,

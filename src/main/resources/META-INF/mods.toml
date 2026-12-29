@@ -8,7 +8,7 @@ license = "${mod_license}"
  displayName = "${mod_name}"
  logoFile = "stratos.png"
  authors = "${mod_authors}"
- credits = "Made by SolarBiscuit. All Rights Reserved; unmodified jars may be included in modpacks with credit (see LICENSE)."
+ credits = "Made by SolarBiscuit. LGPL-3.0-only; keep the credit and the link to https://github.com/SolarBiscuit/Stratos (see NOTICE)."
  description = '''${mod_description}'''
  # Optional on both sides: a client without Stratos joins a server with it, and the reverse. The forecast needs Stratos
  # on the server (the integrated server in singleplayer); the rain renderer is client-side.

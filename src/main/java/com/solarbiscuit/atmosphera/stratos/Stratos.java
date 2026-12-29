@@ -25,7 +25,7 @@ import org.slf4j.LoggerFactory;
  * Optional on both sides. Gameplay stays vanilla: crops, fire, mob spawning and "is it raining" follow vanilla's
  * weather; Stratos's kinds are what you see and feel (fog, wind, rain).
  * <p>
- * Copyright (C) 2026 SolarBiscuit. All Rights Reserved (see LICENSE).
+ * Copyright (C) 2026 SolarBiscuit. LGPL-3.0-only (see LICENSE and NOTICE).
  */
 @Mod(Stratos.MOD_ID)
 public final class Stratos {
