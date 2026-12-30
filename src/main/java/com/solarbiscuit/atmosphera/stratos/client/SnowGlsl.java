@@ -169,6 +169,11 @@ final class SnowGlsl {
             flat in vec4 v_Shape;
             out vec4 fragColor;
 
+            // The angle of a point; GLSL leaves atan(0, 0) open (0.8.5). A flake's middle looks the same at every angle.
+            float snow_angle(vec2 p) {
+                return p == vec2(0.0) ? 0.0 : atan(p.y, p.x);
+            }
+
             // How far a point is from the arm of a crystal, both folded into one of its twelve halves.
             float snow_arm(vec2 p, float at, float reach) {
                 // A side branch leaves the arm at 60 degrees.
@@ -194,7 +199,7 @@ final class SnowGlsl {
                     a = smoothstep(0.75, 0.1, r);
                     if (detail > 0.0) {
                         float sector = 1.0471976;
-                        float at = abs(mod(atan(v_Uv.y, v_Uv.x) + 0.5 * sector, sector) - 0.5 * sector);
+                        float at = abs(mod(snow_angle(v_Uv) + 0.5 * sector, sector) - 0.5 * sector);
                         vec2 p = r * vec2(cos(at), sin(at));
                         float d = max(p.y, p.x - 0.95);
                         d = min(d, snow_arm(p, 0.4 + 0.12 * seed, 0.26));
@@ -204,13 +209,13 @@ final class SnowGlsl {
                     }
                 } else if (style == 3) {
                     // Round and woolly: two waves that do not add up to a star.
-                    float at = atan(v_Uv.y, v_Uv.x);
+                    float at = snow_angle(v_Uv);
                     float lumps = detail * (0.06 * sin(at * 3.0 + seed * 6.2831853) + 0.04 * sin(at * 8.0 - seed * 23.0));
                     a = smoothstep(0.95, 0.35, r * (1.05 + lumps));
                 } else {
                     float lumps = 0.0;
                     if (style == 0 && detail > 0.0) {
-                        float at = atan(v_Uv.y, v_Uv.x);
+                        float at = snow_angle(v_Uv);
                         lumps = detail * (0.12 * sin(at * 3.0 + seed * 6.2831853) + 0.08 * sin(at * 5.0 - seed * 17.0));
                     }
                     a = smoothstep(1.0, 0.25, r * (1.0 + lumps));

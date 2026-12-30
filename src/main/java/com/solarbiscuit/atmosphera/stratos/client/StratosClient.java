@@ -116,6 +116,10 @@ public final class StratosClient {
         PrecipitationMap.register();
         RainRenderer.register();
         SnowPass.register();
+        // 0.8.5 (SR-16): the pixel snow is cut from the pack's snow.png, so a new pack has it cut again
+        net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext.get().getModEventBus().addListener(
+                (net.minecraftforge.client.event.RegisterClientReloadListenersEvent e) -> e.registerReloadListener(
+                        (net.minecraft.server.packs.resources.ResourceManagerReloadListener) packs -> SnowSprites.release()));
         SandstormPass.register();
         // 0.7.0 (SR-4): while Stratos is switched off in Atmosphera Home, every mod on this client falls back to vanilla's
         // weather levels; the server's kinds and intensities have no rain here to go with.
