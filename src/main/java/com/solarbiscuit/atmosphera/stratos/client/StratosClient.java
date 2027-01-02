@@ -121,6 +121,7 @@ public final class StratosClient {
                 (net.minecraftforge.client.event.RegisterClientReloadListenersEvent e) -> e.registerReloadListener(
                         (net.minecraft.server.packs.resources.ResourceManagerReloadListener) packs -> SnowSprites.release()));
         SandstormPass.register();
+        SoftLayer.register();
         // 0.7.0 (SR-4): while Stratos is switched off in Atmosphera Home, every mod on this client falls back to vanilla's
         // weather levels; the server's kinds and intensities have no rain here to go with.
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener((com.solarbiscuit.atmosphera.lib.feature.ModuleToggled e) -> {

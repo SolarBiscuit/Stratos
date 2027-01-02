@@ -81,12 +81,14 @@ public final class SnowPass {
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + PrecipitationMap.GLSL + SandGlsl.COMMON + SnowGlsl.FLAKE_VERTEX,
             () -> SnowGlsl.FLAKE_FRAGMENT,
             "u_Cam", "u_Wind", "u_Band", "u_ViewProj", "u_Drift", "u_Cull", "u_MapAt", "u_Flake", "u_Ends", "u_Style",
-            "atmos_ColumnField", "u_Map", "u_Sprites");
+            "atmos_ColumnField", "u_Map", "u_Sprites")
+            .early(SnowPass::active);
     private static final PostProgram VEIL = new PostProgram(Stratos.LOGGER, "Stratos snow veils", "Stratos snow veils",
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + PrecipitationMap.GLSL + SandGlsl.COMMON + SnowGlsl.VEIL_VERTEX,
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + SandGlsl.COMMON + SnowGlsl.VEIL_FRAGMENT,
             "u_Cam", "u_Wind", "u_Band", "u_ViewProj", "u_Drift", "u_Cull", "u_MapAt", "u_Flake", "u_Lens",
-            "atmos_ColumnField", "u_Map", "u_Depth");
+            "atmos_ColumnField", "u_Map", "u_Depth")
+            .early(SnowPass::veiled);
     /** The programs whose samplers are set: they never change, so once per compile. */
     private static int flakesSet;
     private static int veilSet;
@@ -139,6 +141,15 @@ public final class SnowPass {
         PostPasses.register(feature, PostPasses.Stage.CLOUDS, 21, "stratos_snow", SnowPass::render);
         AtmosReload.register(Stratos.MOD_ID, SnowPass::release);
         AtmosClient.onLeaveLevel(SnowPass::reset);
+    }
+
+    static boolean active() {
+        return feature != null && feature.isActive();
+    }
+
+    /** Whether the options let a blizzard draw veils. */
+    static boolean veiled() {
+        return active() && StratosClient.snowQuality.get().veils && StratosClient.snowWhiteout.get() > 0.0;
     }
 
     /** Whether vanilla's snow columns should be left out this frame: the snow was this pass's last frame or this one. */

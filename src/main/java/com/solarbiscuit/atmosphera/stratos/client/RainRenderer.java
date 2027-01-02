@@ -69,7 +69,9 @@ public final class RainRenderer {
             () -> GlslPrograms.header() + (RainRenderer.shaderDepth ? "#define STRATOS_SHADER_DEPTH\n" : "") + ColumnFieldShader.GLSL
                     + RainRenderer.FRAGMENT,
             "u_Map", "u_Rain", "atmos_ColumnField", "u_ViewProj", "u_Cam", "u_Wind", "u_Col", "u_Kind", "u_MapAt", "u_Cull",
-            "u_Depth");
+            "u_Depth")
+            // 0.8.6: all programs of the weather on the title screen, not when it first rains (20 to 60 ms each). Only as the default compiles it.
+            .early(() -> RainRenderer.feature != null && RainRenderer.feature.isActive() && StratosClient.hardwareDepth.get());
     private static int vao;
     /**
      * Which side of the depth test the program was compiled for (AP-S2): the hardware's, or (file option

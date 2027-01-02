@@ -82,13 +82,15 @@ public final class SandstormPass {
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + PrecipitationMap.GLSL + SandGlsl.COMMON + SandGlsl.PLACES
                     + SandGlsl.GRAIN_VERTEX,
             () -> SandGlsl.GRAIN_FRAGMENT,
-            "u_Cam", "u_Wind", "u_Band", "u_ViewProj", "u_Drift", "u_Cull", "u_MapAt", "atmos_ColumnField", "u_Map");
+            "u_Cam", "u_Wind", "u_Band", "u_ViewProj", "u_Drift", "u_Cull", "u_MapAt", "atmos_ColumnField", "u_Map")
+            .early(SandstormPass::active);
     private static final PostProgram WALL = new PostProgram(Stratos.LOGGER, "Stratos dust walls", "Stratos dust walls",
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + PrecipitationMap.GLSL + SandGlsl.COMMON + SandGlsl.PLACES
                     + SandGlsl.WALL_VERTEX,
             () -> GlslPrograms.header() + ColumnFieldShader.GLSL + SandGlsl.COMMON + SandGlsl.WALL_FRAGMENT,
             "u_Cam", "u_Wind", "u_Band", "u_ViewProj", "u_Drift", "u_Cull", "u_MapAt", "atmos_ColumnField", "u_Map",
-            "u_Depth", "u_Lens");
+            "u_Depth", "u_Lens")
+            .early(SandstormPass::walled);
 
     /** Whether the parts of this frame's storm are timed one by one ({@code sand.part_timers}). */
     private static boolean partTimers;
@@ -138,6 +140,15 @@ public final class SandstormPass {
             reset();
             SoftLayer.releasePicture();
         });
+    }
+
+    static boolean active() {
+        return feature != null && feature.isActive();
+    }
+
+    /** Whether the options let a sandstorm draw walls of dust. */
+    static boolean walled() {
+        return active() && StratosClient.sandLayers.get() == StratosClient.SandLayers.WALLS;
     }
 
     /** Nothing of a storm is carried into the next level, or over a time the pass did not run. */

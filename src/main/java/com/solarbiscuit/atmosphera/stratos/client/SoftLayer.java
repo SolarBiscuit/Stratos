@@ -52,6 +52,14 @@ final class SoftLayer {
     private SoftLayer() {
     }
 
+    /** 0.8.6: has both programs compiled on the title screen. Called at the start: this class is not loaded before the first storm otherwise. */
+    static void register() {
+        HAZE.early(() -> SandstormPass.active() && StratosClient.sandHaze.get() > 0.0
+                || SnowPass.active() && StratosClient.snowWhiteout.get() > 0.0);
+        SPREAD.early(() -> SandstormPass.walled() && StratosClient.sandHalfSize.get()
+                || SnowPass.veiled() && StratosClient.snowHalfSize.get());
+    }
+
     static boolean hazeReady() {
         return HAZE.ready();
     }
